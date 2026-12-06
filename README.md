@@ -1,5 +1,20 @@
 # DDM501_Final_Project_Group5
 
+## CI/CD
+
+GitHub Actions runs the API tests, validates the Prometheus rules and Alertmanager configuration, and builds and smoke-tests the API container for pull requests targeting `main` and pushes to `main`. You can also run these checks manually from the Actions tab.
+
+After the checks pass on a push to `main`, the workflow publishes the tested image to `ghcr.io/lvn8888/ddm501_final_project_group5:sha-<commit-sha>`. It uses the repository's built-in `GITHUB_TOKEN`. A private package requires registry authentication to pull.
+
+To build and run the same container locally in demo mode, run these commands from the repository root.
+
+```powershell
+docker build -t credit-api .
+docker run --rm -p 127.0.0.1:8000:8000 -e MOCK_MODEL=true credit-api
+```
+
+The mock model returns a fixed probability. Without `MOCK_MODEL=true`, the API reports that the model is unavailable until a trained-model adapter is implemented. The pipeline delivers the image to the registry. Live deployment requires a hosting target.
+
 ## Run Prometheus locally
 
 From the repository root, start FastAPI in PowerShell with the mock model.
