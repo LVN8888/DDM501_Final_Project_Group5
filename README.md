@@ -15,15 +15,49 @@ With `prometheus` and `promtool` on your PATH, open another terminal in the repo
 ```powershell
 promtool check config monitoring/prometheus.yml
 promtool test rules monitoring/alert_rules.test.yml
-prometheus --config.file=monitoring/prometheus.yml --web.listen-address=127.0.0.1:9090
+$prometheusData = Join-Path $env:TEMP 'ddm501-prometheus-data'
+prometheus --config.file=monitoring/prometheus.yml --web.listen-address=127.0.0.1:9090 --storage.tsdb.path=$prometheusData
 ```
 
 Check the `credit-api` job on the [Prometheus Targets page](http://127.0.0.1:9090/targets)
 and see the seven rules on the [Alerts page](http://127.0.0.1:9090/alerts).
 Scrapes and rule evaluations run every 15 seconds. The 5xx rate and p95
 latency use five-minute windows and need traffic to `/predict` or other measured routes.
-Set `MOCK_MODEL` to `false` and restart FastAPI to test `CreditModelNotReady`.
-Stop FastAPI for at least one minute after the first failed scrape to test `CreditAPIDown`.
+
+### Grafana dashboard and webhook demo
+
+Run the local webhook receiver from the repository root in its own PowerShell terminal.
+
+```powershell
+python -m uvicorn monitoring.webhook:app --host 127.0.0.1 --port 9095
+```
+
+With Alertmanager and `amtool` on your PATH, start Alertmanager in another terminal.
+
+```powershell
+amtool check-config monitoring/alertmanager.yml
+$alertmanagerData = Join-Path $env:TEMP 'ddm501-alertmanager-data'
+alertmanager --config.file=monitoring/alertmanager.yml --web.listen-address=127.0.0.1:9093 --cluster.listen-address= --storage.path=$alertmanagerData
+```
+
+To provision Grafana, set `$grafanaHome` to its installation directory and run these commands from the repository root in a separate terminal. [Grafana Windows installation](https://grafana.com/docs/grafana/latest/setup-grafana/installation/windows/)
+
+```powershell
+$grafanaHome = 'C:\path\to\grafana'
+$env:GF_SERVER_HTTP_ADDR = '127.0.0.1'
+$env:GF_PATHS_DATA = Join-Path $env:TEMP 'ddm501-grafana-data'
+$env:GF_PATHS_LOGS = Join-Path $env:GF_PATHS_DATA 'log'
+New-Item -ItemType Directory -Path $env:GF_PATHS_LOGS -Force | Out-Null
+$env:GF_PATHS_PROVISIONING = (Resolve-Path 'monitoring/grafana/provisioning').Path
+$env:CREDIT_GRAFANA_DASHBOARD_DIR = (Resolve-Path 'monitoring/grafana/dashboards').Path
+& (Join-Path $grafanaHome 'bin\grafana.exe') server --homepath $grafanaHome
+```
+
+Open the [Credit Risk API Monitoring dashboard](http://127.0.0.1:3000/d/credit-risk-monitoring) and sign in to Grafana. The provisioned Prometheus data source supplies all seven panels.
+
+Once the API is `UP`, stop FastAPI and watch `CreditAPIDown` move from `pending` to `firing` in Prometheus. The receiver terminal prints a JSON line with the alert name, instance, status, and summary. Restart FastAPI with `MOCK_MODEL=true` to see a `resolved` notification. To exercise `CreditModelNotReady`, start FastAPI with `MOCK_MODEL=false` while keeping Prometheus and Alertmanager running.
+
+`monitoring/alertmanager.yml` points to the local demo receiver. Set its webhook URL to the operations endpoint when deploying the monitoring stack.
 
 ### Model and approval monitoring
 

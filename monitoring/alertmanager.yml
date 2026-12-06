@@ -1,0 +1,12 @@
+route:
+  receiver: operations-webhook
+  group_by: ['alertname', 'instance']
+  group_wait: 5s
+  group_interval: 15s
+  repeat_interval: 4h
+
+receivers:
+  - name: operations-webhook
+    webhook_configs:
+      - url: http://127.0.0.1:9095/alerts
+        send_resolved: true
