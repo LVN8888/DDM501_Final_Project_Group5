@@ -29,3 +29,39 @@ groups:
         expr: credit_model_ready{job="credit-api"} == 0 and on (job, instance) up{job="credit-api"} == 1
         annotations:
           summary: 'The prediction model on {{ $labels.instance }} is not ready.'
+
+  - name: credit-model-and-business
+    rules:
+      - alert: CreditFeatureDrift
+        expr: abs(credit_feature_drift_z_score{job="credit-api"}) > 1
+        for: 5m
+        annotations:
+          summary: 'Feature {{ $labels.feature }} drifted beyond one standard deviation for model {{ $labels.model_version }} on {{ $labels.instance }}.'
+
+      - alert: CreditMedianPDHigh
+        expr: |
+          histogram_quantile(0.5,
+            rate(credit_model_pd_bucket{job="credit-api"}[10m])
+          ) > 0.6
+          and on (job, instance, model_version)
+            increase(credit_model_pd_count{job="credit-api"}[10m]) >= 20
+          and on (job, instance, model_version)
+            credit_model_active{job="credit-api"} == 1
+        annotations:
+          summary: 'Estimated median PD exceeded 0.6 over the last ten minutes for model {{ $labels.model_version }} on {{ $labels.instance }}.'
+
+      - alert: CreditApprovalRateDeviation
+        # Compare rounded parts per million so the 15-point boundary is stable.
+        expr: |
+          round(1e6 * abs(
+            sum without (decision) (rate(credit_approval_decisions_total{job="credit-api", decision="approved"}[10m]))
+            /
+            sum without (decision) (rate(credit_approval_decisions_total{job="credit-api"}[10m]))
+            - credit_training_approval_rate{job="credit-api"}
+          )) > 150000
+          and on (job, instance, model_version)
+            sum without (decision) (increase(credit_approval_decisions_total{job="credit-api"}[10m])) >= 20
+          and on (job, instance, model_version)
+            credit_model_active{job="credit-api"} == 1
+        annotations:
+          summary: 'Approval rate deviated by more than 15 percentage points from training for model {{ $labels.model_version }} on {{ $labels.instance }}.'

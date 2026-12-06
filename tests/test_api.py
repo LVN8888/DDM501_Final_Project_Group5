@@ -60,19 +60,19 @@ class ApiTests(unittest.TestCase):
     def tearDown(self):
         app.dependency_overrides.clear()
 
+    def scrape_metrics(self):
+        status, body = asyncio.run(request("GET", "/metrics"))
+        self.assertEqual(status, 200)
+        return {
+            (sample.name, frozenset(sample.labels.items())): sample.value
+            for family in text_string_to_metric_families(body)
+            for sample in family.samples
+        }
+
     def test_health(self):
         self.assertEqual(asyncio.run(request("GET", "/health")), (200, {"status": "ok"}))
 
     def test_metrics_report_prediction_requests_and_model_readiness(self):
-        def scrape():
-            status, body = asyncio.run(request("GET", "/metrics"))
-            self.assertEqual(status, 200)
-            return {
-                (sample.name, frozenset(sample.labels.items())): sample.value
-                for family in text_string_to_metric_families(body)
-                for sample in family.samples
-            }
-
         ready = ("credit_model_ready", frozenset())
         unavailable = (
             "http_requests_total",
@@ -91,13 +91,13 @@ class ApiTests(unittest.TestCase):
             frozenset({("route", "/predict"), ("le", "0.5")}),
         )
 
-        before = scrape()
+        before = self.scrape_metrics()
         self.assertEqual(before[ready], 0)
         asyncio.run(request("GET", "/health"))
         asyncio.run(request("POST", "/predict", {"features": {"example": 1}}))
         app.dependency_overrides[get_prediction_service] = lambda: PredictionService(FakeModel())
         asyncio.run(request("POST", "/predict", {"features": {"example": 1}}))
-        after = scrape()
+        after = self.scrape_metrics()
 
         self.assertEqual(after[ready], 1)
         self.assertEqual(after[unavailable] - before.get(unavailable, 0), 1)
@@ -107,6 +107,36 @@ class ApiTests(unittest.TestCase):
         for _, labels in after:
             self.assertNotIn(("route", "/metrics"), labels)
             self.assertNotIn(("route", "/health"), labels)
+
+    def test_model_metrics_use_the_configured_baseline_and_expire_old_drift_samples(self):
+        app.dependency_overrides.clear()
+        get_prediction_service.cache_clear()
+        self.addCleanup(get_prediction_service.cache_clear)
+        baseline_path = Path(__file__).resolve().parents[1] / "monitoring" / "mock_baseline.json"
+        version = frozenset({("model_version", "mock")})
+        pd_count = ("credit_model_pd_count", version)
+        training_rate = ("credit_training_approval_rate", version)
+        approved = ("credit_approval_decisions_total", version | {("decision", "approved")})
+        drift = ("credit_feature_drift_z_score", version | {("feature", "duration")})
+
+        with patch.dict(os.environ, {"MOCK_MODEL": "true", "MONITORING_BASELINE_PATH": str(baseline_path)}):
+            with patch("app.prediction_metrics.monotonic", return_value=10):
+                self.assertEqual(self.scrape_metrics()[pd_count], 0)
+                asyncio.run(request("POST", "/predict", {"features": {"duration": True}}))
+                for _ in range(19):
+                    result = asyncio.run(request("POST", "/predict", {"features": {"duration": 30}}))
+                    self.assertEqual(result, (200, {"probability": 0.25, "model_version": "mock"}))
+                self.assertNotIn(drift, self.scrape_metrics())
+
+                asyncio.run(request("POST", "/predict", {"features": {"duration": 30}}))
+                samples = self.scrape_metrics()
+                self.assertEqual(samples[pd_count], 21)
+                self.assertEqual(samples[approved], 21)
+                self.assertEqual(samples[training_rate], 0.6)
+                self.assertAlmostEqual(samples[drift], 6.0)
+
+            with patch("app.prediction_metrics.monotonic", return_value=310):
+                self.assertNotIn(drift, self.scrape_metrics())
 
     def test_model_is_not_ready(self):
         status, body = asyncio.run(request("GET", "/model/info"))

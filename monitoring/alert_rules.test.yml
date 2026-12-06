@@ -73,3 +73,105 @@ tests:
           - exp_labels: {job: credit-api, instance: 'busy:8000'}
             exp_annotations:
               summary: 'p95 request latency on busy:8000 exceeded 500 ms over the last five minutes.'
+
+  - name: Negative feature drift must persist for five minutes
+    interval: 15s
+    input_series:
+      - series: 'credit_feature_drift_z_score{job="credit-api", instance="api:8000", model_version="v1", feature="duration"}'
+        values: '0 -2+0x20 0'
+      - series: 'credit_feature_drift_z_score{job="credit-api", instance="api:8000", model_version="v1", feature="amount"}'
+        values: '1+0x22'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: CreditFeatureDrift
+        exp_alerts: []
+      - eval_time: 5m15s
+        alertname: CreditFeatureDrift
+        exp_alerts:
+          - exp_labels: {job: credit-api, instance: 'api:8000', model_version: v1, feature: duration}
+            exp_annotations:
+              summary: 'Feature duration drifted beyond one standard deviation for model v1 on api:8000.'
+      - eval_time: 5m30s
+        alertname: CreditFeatureDrift
+        exp_alerts: []
+
+  - name: High median PD requires enough predictions from the active version
+    interval: 15s
+    input_series:
+      - series: 'credit_model_active{job="credit-api", instance="api:8000", model_version="v1"}'
+        values: '1+0x40'
+      - series: 'credit_model_pd_bucket{job="credit-api", instance="api:8000", model_version="v1", le="0.6"}'
+        values: '0+1x40'
+      - series: 'credit_model_pd_bucket{job="credit-api", instance="api:8000", model_version="v1", le="0.65"}'
+        values: '0+3x40'
+      - series: 'credit_model_pd_bucket{job="credit-api", instance="api:8000", model_version="v1", le="+Inf"}'
+        values: '0+3x40'
+      - series: 'credit_model_pd_count{job="credit-api", instance="api:8000", model_version="v1"}'
+        values: '0+3x40'
+      - series: 'credit_model_active{job="credit-api", instance="normal:8000", model_version="v1"}'
+        values: '1+0x40'
+      - series: 'credit_model_pd_bucket{job="credit-api", instance="normal:8000", model_version="v1", le="0.6"}'
+        values: '0+2x40'
+      - series: 'credit_model_pd_bucket{job="credit-api", instance="normal:8000", model_version="v1", le="+Inf"}'
+        values: '0+3x40'
+      - series: 'credit_model_pd_count{job="credit-api", instance="normal:8000", model_version="v1"}'
+        values: '0+3x40'
+      - series: 'credit_model_pd_bucket{job="credit-api", instance="api:8000", model_version="old", le="0.6"}'
+        values: '0+0x40'
+      - series: 'credit_model_pd_bucket{job="credit-api", instance="api:8000", model_version="old", le="0.65"}'
+        values: '0+3x40'
+      - series: 'credit_model_pd_bucket{job="credit-api", instance="api:8000", model_version="old", le="+Inf"}'
+        values: '0+3x40'
+      - series: 'credit_model_pd_count{job="credit-api", instance="api:8000", model_version="old"}'
+        values: '0+3x40'
+    alert_rule_test:
+      - eval_time: 15s
+        alertname: CreditMedianPDHigh
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: CreditMedianPDHigh
+        exp_alerts:
+          - exp_labels: {job: credit-api, instance: 'api:8000', model_version: v1}
+            exp_annotations:
+              summary: 'Estimated median PD exceeded 0.6 over the last ten minutes for model v1 on api:8000.'
+
+  - name: Approval deviation fires on either side beyond the 15 point band
+    interval: 15s
+    input_series:
+      - series: 'credit_model_active{job="credit-api", instance="high:8000", model_version="v1"}'
+        values: '1+0x40'
+      - series: 'credit_training_approval_rate{job="credit-api", instance="high:8000", model_version="v1"}'
+        values: '0.6+0x40'
+      - series: 'credit_approval_decisions_total{job="credit-api", instance="high:8000", model_version="v1", decision="approved"}'
+        values: '0+4x40'
+      - series: 'credit_approval_decisions_total{job="credit-api", instance="high:8000", model_version="v1", decision="declined"}'
+        values: '0+0x40'
+      - series: 'credit_model_active{job="credit-api", instance="low:8000", model_version="v1"}'
+        values: '1+0x40'
+      - series: 'credit_training_approval_rate{job="credit-api", instance="low:8000", model_version="v1"}'
+        values: '0.6+0x40'
+      - series: 'credit_approval_decisions_total{job="credit-api", instance="low:8000", model_version="v1", decision="approved"}'
+        values: '0+0x40'
+      - series: 'credit_approval_decisions_total{job="credit-api", instance="low:8000", model_version="v1", decision="declined"}'
+        values: '0+4x40'
+      - series: 'credit_model_active{job="credit-api", instance="edge:8000", model_version="v1"}'
+        values: '1+0x40'
+      - series: 'credit_training_approval_rate{job="credit-api", instance="edge:8000", model_version="v1"}'
+        values: '0.6+0x40'
+      - series: 'credit_approval_decisions_total{job="credit-api", instance="edge:8000", model_version="v1", decision="approved"}'
+        values: '0+3x40'
+      - series: 'credit_approval_decisions_total{job="credit-api", instance="edge:8000", model_version="v1", decision="declined"}'
+        values: '0+1x40'
+    alert_rule_test:
+      - eval_time: 15s
+        alertname: CreditApprovalRateDeviation
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: CreditApprovalRateDeviation
+        exp_alerts:
+          - exp_labels: {job: credit-api, instance: 'high:8000', model_version: v1}
+            exp_annotations:
+              summary: 'Approval rate deviated by more than 15 percentage points from training for model v1 on high:8000.'
+          - exp_labels: {job: credit-api, instance: 'low:8000', model_version: v1}
+            exp_annotations:
+              summary: 'Approval rate deviated by more than 15 percentage points from training for model v1 on low:8000.'

@@ -1,10 +1,13 @@
+import os
 from functools import lru_cache
+from pathlib import Path
 from typing import Annotated
 
 from fastapi import Depends, FastAPI, HTTPException, Response, status
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 
 from app.metrics import RequestMetricsMiddleware, model_ready, registry
+from app.prediction_metrics import MonitoringBaseline
 from app.schemas import ModelInfo, PredictionRequest, PredictionResponse
 from app.service import ModelNotReadyError, PredictionService, create_model
 
@@ -14,7 +17,11 @@ app.add_middleware(RequestMetricsMiddleware)
 
 @lru_cache
 def get_prediction_service() -> PredictionService:
-    return PredictionService(create_model())
+    baseline_path = os.getenv("MONITORING_BASELINE_PATH")
+    baseline = None
+    if baseline_path:
+        baseline = MonitoringBaseline.model_validate_json(Path(baseline_path).read_bytes())
+    return PredictionService(create_model(), baseline)
 
 
 @app.get("/health", tags=["System"])
@@ -27,7 +34,8 @@ def metrics(
     service: Annotated[PredictionService, Depends(get_prediction_service)],
 ) -> Response:
     model_ready.set(int(service.get_model_info().ready))
-    return Response(generate_latest(registry), media_type=CONTENT_TYPE_LATEST)
+    content = generate_latest(registry) + service.metrics.exposition()
+    return Response(content, media_type=CONTENT_TYPE_LATEST)
 
 
 @app.get("/model/info", response_model=ModelInfo, tags=["Model"])
