@@ -5,6 +5,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from prometheus_client.parser import text_string_to_metric_families
+
 from app.main import app, get_prediction_service
 from app.schemas import ModelInfo, PredictionResponse
 from app.service import MockModel, PredictionService, UnconfiguredModel, create_model
@@ -33,9 +35,12 @@ async def request(method: str, path: str, payload: dict | None = None):
         "server": ("localhost", 8000), "client": ("test", 1234), "root_path": "",
     }
     await app(scope, receive, send)
-    status = next(message["status"] for message in messages if message["type"] == "http.response.start")
+    response = next(message for message in messages if message["type"] == "http.response.start")
     response_body = b"".join(message.get("body", b"") for message in messages if message["type"] == "http.response.body")
-    return status, json.loads(response_body)
+    content_type = dict(response["headers"])[b"content-type"]
+    if content_type.startswith(b"application/json"):
+        return response["status"], json.loads(response_body)
+    return response["status"], response_body.decode()
 
 
 class FakeModel:
@@ -57,6 +62,51 @@ class ApiTests(unittest.TestCase):
 
     def test_health(self):
         self.assertEqual(asyncio.run(request("GET", "/health")), (200, {"status": "ok"}))
+
+    def test_metrics_report_prediction_requests_and_model_readiness(self):
+        def scrape():
+            status, body = asyncio.run(request("GET", "/metrics"))
+            self.assertEqual(status, 200)
+            return {
+                (sample.name, frozenset(sample.labels.items())): sample.value
+                for family in text_string_to_metric_families(body)
+                for sample in family.samples
+            }
+
+        ready = ("credit_model_ready", frozenset())
+        unavailable = (
+            "http_requests_total",
+            frozenset({("route", "/predict"), ("status_code", "503")}),
+        )
+        success = (
+            "http_requests_total",
+            frozenset({("route", "/predict"), ("status_code", "200")}),
+        )
+        duration_count = (
+            "http_request_duration_seconds_count",
+            frozenset({("route", "/predict")}),
+        )
+        target_bucket = (
+            "http_request_duration_seconds_bucket",
+            frozenset({("route", "/predict"), ("le", "0.5")}),
+        )
+
+        before = scrape()
+        self.assertEqual(before[ready], 0)
+        asyncio.run(request("GET", "/health"))
+        asyncio.run(request("POST", "/predict", {"features": {"example": 1}}))
+        app.dependency_overrides[get_prediction_service] = lambda: PredictionService(FakeModel())
+        asyncio.run(request("POST", "/predict", {"features": {"example": 1}}))
+        after = scrape()
+
+        self.assertEqual(after[ready], 1)
+        self.assertEqual(after[unavailable] - before.get(unavailable, 0), 1)
+        self.assertEqual(after[success] - before.get(success, 0), 1)
+        self.assertEqual(after[duration_count] - before.get(duration_count, 0), 2)
+        self.assertIn(target_bucket, after)
+        for _, labels in after:
+            self.assertNotIn(("route", "/metrics"), labels)
+            self.assertNotIn(("route", "/health"), labels)
 
     def test_model_is_not_ready(self):
         status, body = asyncio.run(request("GET", "/model/info"))
