@@ -1,0 +1,31 @@
+groups:
+  - name: credit-api-system
+    rules:
+      - alert: CreditAPIDown
+        expr: up{job="credit-api"} == 0
+        for: 1m
+        annotations:
+          summary: 'Prometheus could not scrape {{ $labels.instance }} for one minute.'
+
+      - alert: CreditAPIHighErrorRate
+        expr: |
+          (
+            sum by (job, instance) (rate(http_requests_total{job="credit-api", status_code=~"5[0-9]{2}"}[5m]))
+            /
+            sum by (job, instance) (rate(http_requests_total{job="credit-api"}[5m]))
+          ) > 0.05
+        annotations:
+          summary: 'More than 5% of requests to {{ $labels.instance }} returned 5xx over the last five minutes.'
+
+      - alert: CreditAPIHighLatency
+        expr: |
+          histogram_quantile(0.95,
+            sum by (job, instance, le) (rate(http_request_duration_seconds_bucket{job="credit-api"}[5m]))
+          ) > 0.5
+        annotations:
+          summary: 'p95 request latency on {{ $labels.instance }} exceeded 500 ms over the last five minutes.'
+
+      - alert: CreditModelNotReady
+        expr: credit_model_ready{job="credit-api"} == 0 and on (job, instance) up{job="credit-api"} == 1
+        annotations:
+          summary: 'The prediction model on {{ $labels.instance }} is not ready.'
