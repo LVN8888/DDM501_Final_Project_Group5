@@ -2,6 +2,7 @@ import os
 from pathlib import Path
 from typing import Any, Protocol
 
+from app.prediction_metrics import MonitoringBaseline, PredictionMetrics
 from app.schemas import ModelInfo, PredictionRequest, PredictionResponse
 
 
@@ -44,8 +45,9 @@ def create_model() -> ModelAdapter:
 
 
 class PredictionService:
-    def __init__(self, model: ModelAdapter) -> None:
+    def __init__(self, model: ModelAdapter, baseline: MonitoringBaseline | None = None) -> None:
         self._model = model
+        self.metrics = PredictionMetrics(model.get_info, baseline)
 
     def get_model_info(self) -> ModelInfo:
         return self._model.get_info()
@@ -54,4 +56,6 @@ class PredictionService:
         if not self._model.get_info().ready:
             raise ModelNotReadyError("Model is not configured yet.")
         # TODO: Add threshold, risk level, batch scoring and SHAP explanations.
-        return self._model.predict(request.features)
+        prediction = self._model.predict(request.features)
+        self.metrics.record(request.features, prediction)
+        return prediction
