@@ -1,26 +1,28 @@
-# Exploratory Data Analysis: German Credit
+# Phân tích khám phá dữ liệu (EDA): German Credit
 
-Everything is in one notebook: [`eda_german_credit.ipynb`](eda_german_credit.ipynb). It looks at the data before any model is trained and turns what it finds into recommendations for the training pipeline (`ml/`) and the API: corrected level names, feature list, encoding, split and threshold method, fairness setup.
+Toàn bộ nằm trong một notebook: [`eda_german_credit.ipynb`](eda_german_credit.ipynb). Notebook xem xét dữ liệu trước khi huấn luyện bất kỳ mô hình nào, và biến những gì tìm được thành khuyến nghị cho pipeline huấn luyện (`ml/`) và API: tên nhóm đã sửa, danh sách feature, cách mã hóa, cách chia dữ liệu và chọn ngưỡng, thiết lập fairness.
 
-| § | Section |
+| § | Phần |
 |---|---|
-| 0 | Setup: data contract (corrected labels, ranges, coded numeric columns), settings, helpers, load |
-| 1 | Data context and target (source, oversampling, business cost) |
-| 2 | Data quality, incl. the wrong public code table (§2.4, Grömping 2019) |
-| 3 | Univariate distributions |
-| 4 | Features vs target: distributions for good and bad clients, one test per feature |
-| 5 | Feature strength (IV, AUC, default rate by group) and redundancy |
-| 6 | Defaulter profiles (single traits, pairs, depth-3 tree; train split only) |
-| 7 | Sensitive attributes and proxies |
-| 8 | Reliability of numbers from 1,000 rows |
-| 9 | Summary, recommendations, open decisions |
+| 0 | Thiết lập: data contract (nhãn đã sửa, khoảng giá trị, các cột số dạng mã), tham số, hàm phụ trợ, nạp dữ liệu |
+| 1 | Bối cảnh dữ liệu và biến mục tiêu (nguồn gốc, lấy mẫu dư, chi phí nghiệp vụ) |
+| 2 | Chất lượng dữ liệu, gồm cả bảng mã công khai bị sai (§2.4, Grömping 2019) |
+| 3 | Phân phối từng biến |
+| 4 | Feature so với mục tiêu: phân phối của khách hàng tốt và xấu, mỗi feature một kiểm định |
+| 5 | Sức mạnh feature (IV, AUC, tỷ lệ vỡ nợ theo nhóm) và sự trùng lặp |
+| 6 | Chân dung người vỡ nợ (đặc điểm đơn lẻ, cặp đặc điểm, cây độ sâu 3; chỉ dùng tập train) |
+| 7 | Thuộc tính nhạy cảm và biến đại diện (proxy) |
+| 8 | Độ tin cậy của các con số từ 1.000 dòng |
+| 9 | Tổng kết, khuyến nghị, các quyết định còn mở |
 
-**Important:** the category labels published with OpenML `credit-g` are wrong for 8 columns. The notebook translates them to the correct meaning (§0, §2.4) and recommends using the corrected names everywhere.
+**Quan trọng:** nhãn nhóm công bố kèm OpenML `credit-g` sai ở 8 cột. Notebook dịch chúng về đúng nghĩa (§0, §2.4) và khuyến nghị dùng tên đã sửa ở mọi nơi.
 
-## How to run
+Phần giải thích và chữ trên biểu đồ viết bằng tiếng Việt. Tên cột, tên nhóm (giá trị trong data contract, ví dụ `no account`) và tên cột của các bảng trong `eda/outputs/` giữ tiếng Anh để khớp với code.
 
-1. `pip install pandas numpy matplotlib scipy scikit-learn ipykernel` (the EDA's dependencies are kept out of the API's `requirements.txt`).
-2. Open the notebook in VS Code or Jupyter, pick that Python environment, then **Run All** (about 20 seconds).
-3. On the first run the data is downloaded from OpenML into `data/raw/german_credit.csv`. `data/` is git-ignored: never commit data.
+## Cách chạy
 
-Figures go to `eda/figures/`, result tables to `eda/outputs/`. Both hold aggregates only (counts, rates, charts), never raw applicant rows.
+1. `pip install pandas numpy matplotlib scipy scikit-learn ipykernel` (thư viện của EDA không nằm trong `requirements.txt` của API).
+2. Mở notebook trong VS Code hoặc Jupyter, chọn môi trường Python đó, rồi **Run All** (khoảng 20 giây).
+3. Lần chạy đầu tiên, dữ liệu được tải từ OpenML về `data/raw/german_credit.csv`. `data/` đã được git-ignore: không bao giờ commit dữ liệu.
+
+Hình lưu vào `eda/figures/`, bảng kết quả lưu vào `eda/outputs/`. Cả hai chỉ chứa số tổng hợp (đếm, tỷ lệ, biểu đồ), không bao giờ chứa dòng dữ liệu của từng người vay.
