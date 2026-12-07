@@ -59,6 +59,8 @@ format:
 test:
 	$(PYTHON) -m unittest discover -s tests -v
 
+# UTF-8 mode: on Windows, jupyter otherwise reads the notebook (Vietnamese text) as cp1252.
+eda: export PYTHONUTF8 = 1
 eda:
 ifeq ($(wildcard $(EDA_NB)),)
 	@echo No EDA notebook at $(EDA_NB) on this branch.
