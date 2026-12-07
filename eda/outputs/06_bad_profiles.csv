@@ -1,0 +1,8 @@
+trait,profile,n,default_rate,ci_low,ci_high,share_of_bad,share_of_good,lift
+checking_status != >= 200 DM / salary AND duration != <=12m AND savings_status = unknown / none,P1,202,0.5743,0.5053,0.6404,0.4833,0.1536,1.9142
+checking_status != >= 200 DM / salary AND duration = <=12m AND property_magnitude != unknown / none,P2,99,0.4141,0.3221,0.5126,0.1708,0.1036,1.3805
+checking_status != >= 200 DM / salary AND duration != <=12m AND savings_status != unknown / none,P3,108,0.3241,0.2432,0.4171,0.1458,0.1304,1.0802
+checking_status = >= 200 DM / salary AND other_payment_plans != none,P4,51,0.3137,0.2033,0.4503,0.0667,0.0625,1.0458
+checking_status != >= 200 DM / salary AND duration = <=12m AND property_magnitude = unknown / none,P5,75,0.1333,0.0741,0.2283,0.0417,0.1161,0.4444
+checking_status = >= 200 DM / salary AND other_payment_plans = none AND credit_history != all paid back at this bank,P6,155,0.1226,0.0799,0.1835,0.0792,0.2429,0.4086
+checking_status = >= 200 DM / salary AND other_payment_plans = none AND credit_history = all paid back at this bank,P7,110,0.0273,0.0093,0.0771,0.0125,0.1911,0.0909

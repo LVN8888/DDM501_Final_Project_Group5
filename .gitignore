@@ -221,3 +221,6 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Data: downloaded by eda/eda_german_credit.ipynb, never committed
+data/
