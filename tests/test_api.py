@@ -36,7 +36,9 @@ async def request(method: str, path: str, payload: dict | None = None):
     }
     await app(scope, receive, send)
     response = next(message for message in messages if message["type"] == "http.response.start")
-    response_body = b"".join(message.get("body", b"") for message in messages if message["type"] == "http.response.body")
+    response_body = b"".join(
+        message.get("body", b"") for message in messages if message["type"] == "http.response.body"
+    )
     content_type = dict(response["headers"])[b"content-type"]
     if content_type.startswith(b"application/json"):
         return response["status"], json.loads(response_body)

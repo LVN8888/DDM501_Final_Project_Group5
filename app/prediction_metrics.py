@@ -11,7 +11,6 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.schemas import ModelInfo, PredictionResponse
 
-
 DRIFT_WINDOW_SECONDS = 300
 DRIFT_MAX_SAMPLES = 100
 DRIFT_MIN_SAMPLES = 20
