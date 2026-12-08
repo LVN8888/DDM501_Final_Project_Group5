@@ -1,7 +1,15 @@
 **
 !Dockerfile
 !requirements.txt
+!requirements-ml.txt
 !app/
 !app/**
+!ml/
+!ml/**
+!models/
+!models/model.joblib
+!models/metadata.json
+!models/monitoring_baseline.json
+!models/manifest.json
 **/__pycache__/
 **/*.py[cod]

@@ -44,6 +44,36 @@ jobs:
           ref: ${{ github.event.workflow_run.head_sha || inputs.ref }}
           persist-credentials: false
 
+      - name: Read the model manifest
+        id: manifest
+        run: |
+          if [ -f models/manifest.json ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+            echo "python=$(jq -r '.environment.python' models/manifest.json)" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::No models/manifest.json on this commit: the API is ready only with MOCK_MODEL=true."
+          fi
+
+      - if: steps.manifest.outputs.present == 'true'
+        uses: actions/setup-python@v6.3.0
+        with:
+          python-version: ${{ steps.manifest.outputs.python }}
+
+      # The model files go into the release and are baked into the image on the server,
+      # so the server never holds R2 credentials. `pull` checks every file's sha256.
+      - if: steps.manifest.outputs.present == 'true'
+        name: Pull the registered model from R2
+        env:
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+        run: |
+          python -m pip install "$(grep '^boto3==' requirements-ml.txt)"
+          python -m ml.registry pull
+          jq -r '"Model `\(.model_version)`"' models/manifest.json >> "$GITHUB_STEP_SUMMARY"
+
       - name: Load the deploy key
         env:
           DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
@@ -82,6 +112,13 @@ jobs:
           # shellcheck disable=SC2029  # $release is meant to expand here, on the runner
           git archive --format=tar HEAD \
             | ssh server "mkdir -p ~/credit-risk/releases/$release && tar -xf - -C ~/credit-risk/releases/$release"
+          if [ "$MODEL_PULLED" = true ]; then
+            # shellcheck disable=SC2029  # $release is meant to expand here, on the runner
+            tar -cf - -C models model.joblib metadata.json monitoring_baseline.json \
+              | ssh server "tar -xf - -C ~/credit-risk/releases/$release/models"
+          fi
+        env:
+          MODEL_PULLED: ${{ steps.manifest.outputs.present }}
 
       - name: Start it and check its health (rolls back on failure)
         run: |
