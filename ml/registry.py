@@ -159,6 +159,17 @@ def model_files(models_dir: Path = MODELS_DIR) -> list[Path]:
     return sorted(p for p in models_dir.rglob("*") if p.is_file() and p.name not in SKIP_FILES)
 
 
+def trained_version(models_dir: Path, train_commit: str) -> str | None:
+    """The version ml.train wrote into metadata.json (the API and monitoring report it), if any."""
+    path = models_dir / "metadata.json"
+    if not path.exists():
+        return None
+    version = json.loads(path.read_text(encoding="utf-8")).get("model_version")
+    if version and not version.endswith(f"-{train_commit[:7]}"):
+        raise RegistryError(f"metadata.json is for {version}, not for commit {train_commit[:7]}; retrain")
+    return version
+
+
 # --------------------------------------------------------------------------- commands
 def preflight(root: Path = ROOT) -> str:
     """Before training: code committed; remember the commit the model is trained from."""
@@ -190,7 +201,7 @@ def push(storage: Storage, root: Path = ROOT, now: datetime | None = None) -> di
         raise RegistryError("the training code changed after training; retrain:\n  " + "\n  ".join(changed))
 
     now = now or datetime.now(UTC)
-    version = f"{now:%Y%m%dT%H%M%SZ}-{train_commit[:7]}"
+    version = trained_version(models_dir, train_commit) or f"{now:%Y%m%dT%H%M%SZ}-{train_commit[:7]}"
     prefix = f"models/{version}"
     entries = {}
     for path in files:

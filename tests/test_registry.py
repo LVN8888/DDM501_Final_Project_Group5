@@ -73,6 +73,17 @@ class RegistryTests(unittest.TestCase):
         on_disk = json.loads((self.root / "models" / "manifest.json").read_text())
         self.assertEqual(on_disk, manifest)
 
+    def test_push_uses_the_version_written_by_training(self):
+        self.train()
+        head = self.git("rev-parse", "HEAD").strip()
+        metadata = self.root / "models" / "metadata.json"
+        metadata.write_text(json.dumps({"model_version": f"20261207T093000Z-{head[:7]}"}))
+        self.assertEqual(self.push()["model_version"], f"20261207T093000Z-{head[:7]}")
+
+        metadata.write_text(json.dumps({"model_version": "20261207T093000Z-0000000"}))
+        with self.assertRaisesRegex(registry.RegistryError, "retrain"):
+            registry.push(self.storage, self.root, now=datetime(2026, 12, 7, 11, 0, tzinfo=UTC))
+
     def test_preflight_refuses_uncommitted_training_code(self):
         (self.root / "ml" / "train.py").write_text("print('changed')\n")
         with self.assertRaisesRegex(registry.RegistryError, "commit the training code"):
