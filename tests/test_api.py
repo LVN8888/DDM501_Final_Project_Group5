@@ -1,6 +1,7 @@
 import asyncio
 import json
 import os
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -55,9 +56,7 @@ class FakeModel:
 
 class ApiTests(unittest.TestCase):
     def setUp(self):
-        app.dependency_overrides[get_prediction_service] = lambda: PredictionService(
-            UnconfiguredModel(Path("models/model.joblib"))
-        )
+        app.dependency_overrides[get_prediction_service] = lambda: PredictionService(UnconfiguredModel())
 
     def tearDown(self):
         app.dependency_overrides.clear()
@@ -172,6 +171,20 @@ class ApiTests(unittest.TestCase):
     def test_mock_model_is_enabled_by_environment(self):
         with patch.dict(os.environ, {"MOCK_MODEL": "true"}):
             self.assertIsInstance(create_model(), MockModel)
+
+    def test_missing_trained_model_is_reported_not_ready(self):
+        with tempfile.TemporaryDirectory() as empty:
+            with patch.dict(os.environ, {"MOCK_MODEL": "false", "MODEL_DIR": empty}):
+                with self.assertLogs("app.service", "ERROR") as logs:
+                    model = create_model()
+        self.assertIsInstance(model, UnconfiguredModel)
+        self.assertIn(empty, model.reason)
+        self.assertEqual(logs.output, [f"ERROR:app.service:{model.reason}"])
+        app.dependency_overrides[get_prediction_service] = lambda: PredictionService(model)
+        status, info = asyncio.run(request("GET", "/model/info"))
+        self.assertEqual((status, info), (200, {"ready": False, "name": None, "version": None}))
+        status, body = asyncio.run(request("POST", "/predict", {"features": {"duration": 12}}))
+        self.assertEqual((status, body["detail"]), (503, "Model is not configured yet."))
 
     def test_openapi_contains_routes(self):
         status, body = asyncio.run(request("GET", "/openapi.json"))

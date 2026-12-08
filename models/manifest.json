@@ -1,0 +1,34 @@
+{
+  "model_version": "20261208T060759Z-442fd08",
+  "train_commit": "442fd0876feff2879da7a91e0472ef63631bc187",
+  "trained_at": "2026-12-08T06:07:56+00:00",
+  "pushed_at": "2026-12-08T06:08:18+00:00",
+  "environment": {
+    "python": "3.12",
+    "packages": {
+      "pandas": "3.0.5",
+      "numpy": "2.5.3",
+      "scikit-learn": "1.9.1",
+      "scipy": "1.18.1",
+      "joblib": "1.6.0",
+      "boto3": "1.44.19"
+    }
+  },
+  "files": {
+    "metadata.json": {
+      "key": "models/20261208T060759Z-442fd08/metadata.json",
+      "sha256": "3a5c19c5b1b1d707b1de0029c87d384cc75417d065332e1c91598ed79f8410a1",
+      "bytes": 6360
+    },
+    "model.joblib": {
+      "key": "models/20261208T060759Z-442fd08/model.joblib",
+      "sha256": "7189ed88853565fefce3ab03e67588902fdec417efe69c294763bb4a484275a6",
+      "bytes": 3659339
+    },
+    "monitoring_baseline.json": {
+      "key": "models/20261208T060759Z-442fd08/monitoring_baseline.json",
+      "sha256": "6f12d651cba21d31b8629bd8eb933d7af1745f8439525dff3d01d10862dd50ac",
+      "bytes": 507
+    }
+  }
+}

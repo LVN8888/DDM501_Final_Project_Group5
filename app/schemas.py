@@ -4,22 +4,23 @@ from pydantic import BaseModel, Field
 
 
 class PredictionRequest(BaseModel):
-    # TODO: Validate the German Credit fields against the training data contract.
+    # The trained model checks its input columns and their levels (ml.data.CATEGORIES, the
+    # corrected German Credit labels, not the OpenML ones) and ignores other fields.
     # TODO: Accept personal_status and foreign_worker separately for fairness audit.
     features: dict[str, Any] = Field(
         min_length=1,
         examples=[{
-            "checking_status": "<0",
+            "checking_status": "< 0 DM",
             "duration": 12,
-            "credit_history": "existing paid",
-            "purpose": "radio/tv",
+            "credit_history": "existing paid back so far",
+            "purpose": "radio/television",
             "credit_amount": 2500,
-            "savings_status": "<100",
+            "savings_status": "< 100 DM",
             "employment": "1<=X<4",
             "installment_commitment": 2,
             "other_parties": "none",
             "residence_since": 2,
-            "property_magnitude": "car",
+            "property_magnitude": "car or other",
             "age": 35,
             "other_payment_plans": "none",
             "housing": "own",

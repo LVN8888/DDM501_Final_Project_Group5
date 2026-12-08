@@ -17,8 +17,8 @@ GitHub Actions runs on pull requests targeting `main`, pushes to `main`, and man
 |---|---|
 | Lint | `ruff check` (rules in `ruff.toml`); the other jobs start only when it passes |
 | API and monitoring checks | unit tests, `promtool` and `amtool` checks |
-| Training pipeline tests | `tests/test_ml.py` and `tests/test_registry.py` on Python 3.12 with `requirements-ml.txt`, on synthetic data |
-| Build and smoke-test API image | builds the container and calls `/health` and `/predict` with the mock model |
+| Training pipeline tests | `tests/test_ml.py`, `tests/test_registry.py` and `tests/test_serving.py` on Python 3.12 with `requirements-ml.txt`, on synthetic data |
+| Build and smoke-test API image | builds the container with the evaluated model, then calls `/health`, `/model/info` and `/predict` with the mock model and with the trained model |
 | EDA notebook runs end to end | executes `eda/eda_german_credit.ipynb` when present and warns if `eda/outputs` no longer match |
 | Evaluate the registered model | see [Model release](#model-release); does nothing until `models/manifest.json` exists |
 | Publish API image to GHCR | pushes to `main` only, after the API, container and model jobs pass |
@@ -68,14 +68,29 @@ CI then checks that the training code has not changed since the training commit 
 
 Repository secrets needed by CI: `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET`. Give CI an "Object Read" token; only the training machine needs write access. `requirements-ml.txt` pins exact versions because the model is pickled and must load with the versions it was trained with.
 
-To build and run the same container locally in demo mode, run these commands from the repository root.
+## Serving: mock or trained model
+
+`MOCK_MODEL` selects what the API serves:
+
+| `MOCK_MODEL` | `/predict` returns | Needs |
+|---|---|---|
+| `true` | always P(bad) = 0.25, version `mock` | nothing; no ML packages |
+| `false` (default) | P(bad) from the trained pipeline, version from `metadata.json` | `model.joblib` and `metadata.json` in `MODEL_DIR` (default `models/`) |
+
+With the trained model, `/predict` checks the model's 13 input columns: every one is required, categorical values must be the corrected labels in `ml/data.py` (`CATEGORIES`), and numbers must be positive. Other fields are ignored. A request that breaks these rules gets a 422 that lists each problem, because the encoders would otherwise treat an unknown label as missing and still return a probability. If the model files cannot be loaded, the cause is logged, `/model/info` reports `ready: false` and `/predict` answers 503.
+
+The monitoring baseline follows the mode: `models/monitoring_baseline.json` for the trained model, `monitoring/mock_baseline.json` for the mock. `MONITORING_BASELINE_PATH` overrides it.
+
+The image uses Python 3.12 and the pinned packages of `requirements-ml.txt` (without boto3), the versions the model was trained with. It contains `models/` as it is at build time, so pull the model first:
 
 ```powershell
+make pull-model
 docker build -t credit-api .
-docker run --rm -p 127.0.0.1:8000:8000 -e MOCK_MODEL=true credit-api
+docker run --rm -p 127.0.0.1:8000:8000 credit-api                     # trained model
+docker run --rm -p 127.0.0.1:8000:8000 -e MOCK_MODEL=true credit-api  # mock
 ```
 
-The mock model returns a fixed probability. Without `MOCK_MODEL=true`, the API reports that the model is unavailable until a trained-model adapter is implemented. The pipeline delivers the image to the registry. Live deployment requires a hosting target.
+CI builds the image with the model that the evaluation job pulled and checked. The deployment workflow pulls the same files and bakes them into the image on the server (see `deploy/README.md`).
 
 ## Run Prometheus locally
 

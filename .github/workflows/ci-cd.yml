@@ -67,13 +67,19 @@ jobs:
 
   container:
     name: Build and smoke-test API image
-    needs: lint
+    needs: [lint, model]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v6.0.2
         with:
           persist-credentials: false
+      - name: Get the evaluated model
+        if: needs.model.outputs.present == 'true'
+        uses: actions/download-artifact@v4.3.0
+        with:
+          name: evaluated-model
+          path: models
       - name: Build image
         run: |
           docker build --tag credit-api:ci \
@@ -89,6 +95,28 @@ jobs:
           curl --fail --silent --show-error --max-time 5 \
             --header 'Content-Type: application/json' --data '{"features":{"duration":12}}' \
             http://127.0.0.1:8000/predict | jq -e '.model_version == "mock" and .probability == 0.25'
+      - name: Smoke-test the trained model
+        if: needs.model.outputs.present == 'true'
+        run: |
+          version="$(jq -r '.model_version' models/manifest.json)"
+          docker run --detach --name credit-api-model --publish 127.0.0.1:8001:8000 \
+            --env MOCK_MODEL=false credit-api:ci
+          trap 'docker logs credit-api-model; docker rm -f credit-api-model >/dev/null' EXIT
+          curl --fail --silent --show-error --retry 10 --retry-all-errors --retry-delay 1 \
+            --max-time 5 http://127.0.0.1:8001/model/info \
+            | jq -e --arg v "$version" '.ready and .version == $v'
+          applicant='{"features": {"checking_status": ">= 200 DM / salary", "duration": 12,
+            "credit_history": "all paid back at this bank", "purpose": "radio/television",
+            "credit_amount": 1500, "savings_status": "500-1000 DM", "employment": ">=7",
+            "installment_commitment": 2, "other_parties": "none", "property_magnitude": "real estate",
+            "age": 45, "other_payment_plans": "none", "housing": "own"}}'
+          curl --fail --silent --show-error --max-time 5 --header 'Content-Type: application/json' \
+            --data "$applicant" http://127.0.0.1:8001/predict \
+            | jq -e --arg v "$version" '.model_version == $v and .probability > 0 and .probability < 1'
+          status="$(curl --silent --output /dev/null --write-out '%{http_code}' --max-time 5 \
+            --header 'Content-Type: application/json' --data '{"features": {"checking_status": "<0"}}' \
+            http://127.0.0.1:8001/predict)"
+          test "$status" = 422
       - name: Save tested image
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         run: docker save credit-api:ci | gzip > credit-api.tar.gz
@@ -153,6 +181,8 @@ jobs:
     needs: lint
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    outputs:
+      present: ${{ steps.manifest.outputs.present }}
     steps:
       - uses: actions/checkout@v6.0.2
         with:
@@ -198,6 +228,18 @@ jobs:
       - if: steps.manifest.outputs.present == 'true'
         name: Evaluate on the held-out test split and apply the gates
         run: python -m ml.evaluate
+      - if: steps.manifest.outputs.present == 'true'
+        name: Hand the evaluated model to the image build
+        uses: actions/upload-artifact@v4.6.2
+        with:
+          name: evaluated-model
+          path: |
+            models/manifest.json
+            models/model.joblib
+            models/metadata.json
+            models/monitoring_baseline.json
+          if-no-files-found: error
+          retention-days: 7
       - if: always() && steps.manifest.outputs.present == 'true'
         name: Upload the evaluation report
         uses: actions/upload-artifact@v4.6.2
@@ -226,7 +268,7 @@ jobs:
       - name: Run training, evaluation and registry tests on synthetic data
         run: |
           python -m pip install -r requirements.txt -r requirements-ml.txt
-          python -m unittest tests.test_ml tests.test_registry -v
+          python -m unittest tests.test_ml tests.test_registry tests.test_serving -v
 
   publish:
     name: Publish API image to GHCR
@@ -249,4 +291,5 @@ jobs:
           docker tag credit-api:ci "$image"
           printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
           docker push "$image"
+          # shellcheck disable=SC2016  # the backticks are Markdown
           printf 'Published container image `%s`\n' "$image" >> "$GITHUB_STEP_SUMMARY"

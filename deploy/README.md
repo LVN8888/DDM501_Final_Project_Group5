@@ -5,7 +5,7 @@ One Linux VM with Docker runs the API and its monitoring stack with `docker comp
 | Service | Listens on | Purpose |
 |---|---|---|
 | `caddy` | `:80`, `:443` (public) | HTTPS for `API_HOST` (the API) and `GRAFANA_HOST` (Grafana); plain HTTP to the API on the bare IP; never serves `/metrics` |
-| `api` | `127.0.0.1:8000` | FastAPI, currently with the mock model (`MOCK_MODEL=true`) |
+| `api` | `127.0.0.1:8000` | FastAPI with the trained model baked into the image, or the mock with `MOCK_MODEL=true` in `shared/.env` |
 | `prometheus` | `127.0.0.1:9090` | scrapes the API every 15 s, evaluates `monitoring/alert_rules.yml` |
 | `alertmanager` | `127.0.0.1:9093` | routes alerts to the receiver |
 | `alert-receiver` | `127.0.0.1:9095` | `monitoring/webhook.py`, prints each notification as a JSON line |
@@ -21,7 +21,7 @@ Every service uses the host network, so the files in `monitoring/` work unchange
 ~/credit-risk/
   releases/<commit>/   one directory per deployed commit (git archive); the newest 5 are kept
   current              symlink to the live release
-  shared/.env          GRAFANA_ADMIN_PASSWORD, API_HOST, GRAFANA_HOST (mode 600, never in git)
+  shared/.env          GRAFANA_ADMIN_PASSWORD, API_HOST, GRAFANA_HOST, MOCK_MODEL (mode 600, never in git)
 ```
 
 `deploy/remote-deploy.sh <release>` starts a release with `docker compose up -d --build`. It waits until `/health` answers and `/model/info` reports `ready`, then points `current` at the release. If the check fails within 60 seconds, it starts the previous release again and exits 1. Prometheus, Alertmanager and Grafana keep their data in named volumes, so the data survives every deployment.
@@ -30,10 +30,13 @@ Every service uses the host network, so the files in `monitoring/` work unchange
 
 `.github/workflows/deploy.yml` runs after the "Credit Risk API CI/CD" workflow succeeds on a push to `main`. It can also be started by hand from the Actions tab with any commit, which is how to roll back. It:
 
-1. loads the deploy key and the pinned host keys from secrets (the connection fails if the server's host key is different);
-2. uploads `git archive` of the commit to `~/credit-risk/releases/<commit>`;
-3. runs `remote-deploy.sh` (health check, automatic rollback) and checks the public health URL;
-4. deletes the key from the runner.
+1. pulls the model named in `models/manifest.json` from R2 and checks every file's sha256 (repository secrets `R2_*`; the server never holds R2 credentials);
+2. loads the deploy key and the pinned host keys from secrets (the connection fails if the server's host key is different);
+3. uploads `git archive` of the commit and the model files to `~/credit-risk/releases/<commit>`;
+4. runs `remote-deploy.sh`, which builds the image with the model inside, then checks the health and that `/model/info` is `ready` (automatic rollback), and checks the public health URL;
+5. deletes the key from the runner.
+
+The API serves the trained model unless `MOCK_MODEL=true` is set in `shared/.env`. A commit without `models/manifest.json` (or a model that fails to load) is not ready with `MOCK_MODEL=false`, so the deployment rolls back. Rolling back to an older commit also brings back that commit's model.
 
 Only one deployment runs at a time. Workflows triggered by `workflow_run` only run from the default branch, so this one starts working once it is merged into `main`.
 
