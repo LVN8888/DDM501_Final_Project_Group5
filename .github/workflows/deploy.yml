@@ -1,0 +1,103 @@
+name: Deploy to the server
+
+# Deploys main after "Credit Risk API CI/CD" passes on a push to main.
+# Manual run (Actions tab): deploy any commit, e.g. an older one to roll back.
+on:
+  workflow_run:
+    workflows: [Credit Risk API CI/CD]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Commit, tag or branch to deploy (an older commit rolls back)
+        required: true
+        default: main
+
+permissions:
+  contents: read
+
+# One deployment at a time; a queued one waits instead of cancelling a running one.
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  deploy:
+    name: Deploy
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    # Secrets and variables live in the "production" environment (Settings > Environments).
+    environment:
+      name: production
+      url: ${{ vars.PUBLIC_HEALTH_URL }}
+    steps:
+      - uses: actions/checkout@v6.0.2
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || inputs.ref }}
+          persist-credentials: false
+
+      - name: Load the deploy key
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+        run: |
+          for name in DEPLOY_SSH_KEY DEPLOY_KNOWN_HOSTS DEPLOY_HOST DEPLOY_USER; do
+            if [ -z "${!name}" ]; then
+              echo "::error::secret $name is not set in the production environment"
+              exit 1
+            fi
+          done
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          # Pinned host keys: the connection fails if the server is not the one we expect.
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          {
+            echo "Host server"
+            echo "  HostName $DEPLOY_HOST"
+            echo "  User $DEPLOY_USER"
+            echo "  IdentityFile ~/.ssh/deploy_key"
+            echo "  IdentitiesOnly yes"
+            echo "  StrictHostKeyChecking yes"
+            echo "  BatchMode yes"
+            echo "  ConnectTimeout 20"
+          } > ~/.ssh/config
+          chmod 600 ~/.ssh/config
+          ssh server true
+
+      - name: Upload the release
+        run: |
+          release="$(git rev-parse --short=12 HEAD)"
+          echo "RELEASE=$release" >> "$GITHUB_ENV"
+          # shellcheck disable=SC2029  # $release is meant to expand here, on the runner
+          git archive --format=tar HEAD \
+            | ssh server "mkdir -p ~/credit-risk/releases/$release && tar -xf - -C ~/credit-risk/releases/$release"
+
+      - name: Start it and check its health (rolls back on failure)
+        run: |
+          # shellcheck disable=SC2029  # $RELEASE is meant to expand here, on the runner
+          ssh server "bash ~/credit-risk/releases/$RELEASE/deploy/remote-deploy.sh $RELEASE"
+
+      - name: Check the public endpoint
+        if: vars.PUBLIC_HEALTH_URL != ''
+        env:
+          PUBLIC_HEALTH_URL: ${{ vars.PUBLIC_HEALTH_URL }}
+        run: |
+          curl --fail --silent --show-error --retry 5 --retry-all-errors --retry-delay 3 --max-time 10 \
+            "$PUBLIC_HEALTH_URL" | jq -e '.status == "ok"'
+          # shellcheck disable=SC2016  # the backticks are Markdown
+          printf 'Deployed `%s` to %s\n' "$RELEASE" "$PUBLIC_HEALTH_URL" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Remove the key
+        if: always()
+        run: rm -f ~/.ssh/deploy_key ~/.ssh/config

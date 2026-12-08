@@ -1,0 +1,109 @@
+# Single-server deployment
+
+One Linux VM with Docker runs the API and its monitoring stack with `docker compose`:
+
+| Service | Listens on | Purpose |
+|---|---|---|
+| `caddy` | `:80`, `:443` (public) | HTTPS for `API_HOST` (the API) and `GRAFANA_HOST` (Grafana); plain HTTP to the API on the bare IP; never serves `/metrics` |
+| `api` | `127.0.0.1:8000` | FastAPI, currently with the mock model (`MOCK_MODEL=true`) |
+| `prometheus` | `127.0.0.1:9090` | scrapes the API every 15 s, evaluates `monitoring/alert_rules.yml` |
+| `alertmanager` | `127.0.0.1:9093` | routes alerts to the receiver |
+| `alert-receiver` | `127.0.0.1:9095` | `monitoring/webhook.py`, prints each notification as a JSON line |
+| `grafana` | `127.0.0.1:3000` | provisioned data source and the Credit Risk API Monitoring dashboard |
+
+Every service uses the host network, so the files in `monitoring/` work unchanged: they address the other services on `127.0.0.1`. Only ports 80 and 443 are reachable from outside. Allow them in the cloud firewall as well (on Oracle Cloud, the subnet's Security List or NSG).
+
+`API_HOST` and `GRAFANA_HOST` must be DNS names that point to the server. Without a domain, use [sslip.io](https://sslip.io), which resolves a name to the IP address written inside it: `grafana.140-245-112-169.sslip.io` resolves to `140.245.112.169`. Caddy obtains and renews the Let's Encrypt certificates itself.
+
+## Layout on the server
+
+```text
+~/credit-risk/
+  releases/<commit>/   one directory per deployed commit (git archive); the newest 5 are kept
+  current              symlink to the live release
+  shared/.env          GRAFANA_ADMIN_PASSWORD, API_HOST, GRAFANA_HOST (mode 600, never in git)
+```
+
+`deploy/remote-deploy.sh <release>` starts a release with `docker compose up -d --build`. It waits until `/health` answers and `/model/info` reports `ready`, then points `current` at the release. If the check fails within 60 seconds, it starts the previous release again and exits 1. Prometheus, Alertmanager and Grafana keep their data in named volumes, so the data survives every deployment.
+
+## Continuous deployment (GitHub Actions)
+
+`.github/workflows/deploy.yml` runs after the "Credit Risk API CI/CD" workflow succeeds on a push to `main`. It can also be started by hand from the Actions tab with any commit, which is how to roll back. It:
+
+1. loads the deploy key and the pinned host keys from secrets (the connection fails if the server's host key is different);
+2. uploads `git archive` of the commit to `~/credit-risk/releases/<commit>`;
+3. runs `remote-deploy.sh` (health check, automatic rollback) and checks the public health URL;
+4. deletes the key from the runner.
+
+Only one deployment runs at a time. Workflows triggered by `workflow_run` only run from the default branch, so this one starts working once it is merged into `main`.
+
+### One-time setup
+
+1. On your machine, create a key used only by GitHub Actions:
+
+   ```bash
+   ssh-keygen -t ed25519 -N "" -C "github-actions-deploy" -f ~/.ssh/ddm501_github_deploy
+   ```
+
+2. Authorize it on the server, without port or agent forwarding:
+
+   ```bash
+   echo "no-port-forwarding,no-agent-forwarding,no-X11-forwarding $(cat ~/.ssh/ddm501_github_deploy.pub)" \
+     | ssh -i <admin-key> ubuntu@<server> 'cat >> ~/.ssh/authorized_keys'
+   ```
+
+3. Record the server's host keys. Compare the fingerprints with `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` run on the server:
+
+   ```bash
+   ssh-keyscan <server> > known_hosts.txt && ssh-keygen -lf known_hosts.txt
+   ```
+
+4. In GitHub, open Settings > Environments > New environment, and name it `production`. Optionally add required reviewers to approve each deployment. Then add:
+
+   | Kind | Name | Value |
+   |---|---|---|
+   | Secret | `DEPLOY_SSH_KEY` | the whole private key file `~/.ssh/ddm501_github_deploy` |
+   | Secret | `DEPLOY_KNOWN_HOSTS` | the content of `known_hosts.txt` |
+   | Secret | `DEPLOY_HOST` | the server's IP address |
+   | Secret | `DEPLOY_USER` | `ubuntu` |
+   | Variable | `PUBLIC_HEALTH_URL` | `https://<API_HOST>/health` |
+
+5. On the server, create `~/credit-risk/shared/.env` from `deploy/.env.example` with `chmod 600`.
+
+To revoke the key, delete its line (comment `github-actions-deploy`) from `~/.ssh/authorized_keys` on the server.
+
+### Deploy by hand
+
+```bash
+release=$(git rev-parse --short=12 HEAD)
+git archive --format=tar HEAD | ssh <server> "mkdir -p ~/credit-risk/releases/$release && tar -xf - -C ~/credit-risk/releases/$release"
+ssh <server> "bash ~/credit-risk/releases/$release/deploy/remote-deploy.sh $release"
+```
+
+## Open Grafana, Prometheus and Alertmanager
+
+Grafana is public at `https://<GRAFANA_HOST>`. Sign in as `admin` with the password from `~/credit-risk/shared/.env` on the server; sign-up is disabled.
+
+Prometheus and Alertmanager have no login, so they stay on the server's loopback interface. Forward them over SSH:
+
+```bash
+ssh -i <key> -N -L 9090:127.0.0.1:9090 -L 9093:127.0.0.1:9093 ubuntu@<server>
+```
+
+Then open http://127.0.0.1:9090/targets and http://127.0.0.1:9093.
+
+## Check the alerting path
+
+```bash
+cd ~/credit-risk/current/deploy
+alias dc='docker compose --project-name credit-risk --env-file ~/credit-risk/shared/.env'
+dc stop api                    # about 75 s later CreditAPIDown fires
+dc logs alert-receiver         # {"status": "firing", "alertname": "CreditAPIDown", ...}
+dc start api                   # a "resolved" notification follows
+```
+
+## Operations
+
+- Logs: `dc logs -f <service>` (alias above). Each container keeps at most 3 x 10 MB.
+- Data: Prometheus keeps 15 days. `dc down -v` deletes all volumes, including the Grafana and Prometheus data.
+- Containers restart automatically, also after a reboot (`restart: unless-stopped`).
