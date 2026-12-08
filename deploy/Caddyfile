@@ -1,0 +1,26 @@
+# Public entry points. API_HOST and GRAFANA_HOST come from deploy/.env (DNS names pointing
+# to this server, e.g. api.<ip-with-dashes>.sslip.io). For named hosts Caddy obtains a Let's
+# Encrypt certificate itself and redirects http:// to https:// (ports 80 and 443 must be open).
+#
+# /metrics is for Prometheus only (it scrapes 127.0.0.1:8000 directly), so it is never served here.
+# Prometheus and Alertmanager have no login and stay private (SSH tunnel, see README.md).
+
+(api) {
+	@metrics path /metrics /metrics/*
+	respond @metrics 404
+	reverse_proxy 127.0.0.1:8000
+}
+
+{$API_HOST} {
+	import api
+}
+
+# Grafana has its own login (admin password in deploy/.env, sign-up disabled).
+{$GRAFANA_HOST} {
+	reverse_proxy 127.0.0.1:3000
+}
+
+# Plain HTTP on the bare IP address, for quick checks: curl http://<server-ip>/health
+:80 {
+	import api
+}

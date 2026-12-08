@@ -1,0 +1,92 @@
+# Single-server deployment: API + Prometheus + Alertmanager + Grafana + alert receiver, behind Caddy.
+#
+#   cd deploy && cp .env.example .env   (set GRAFANA_ADMIN_PASSWORD)
+#   docker compose up -d --build
+#
+# Every service uses the host network, so the configuration in monitoring/ works unchanged
+# (it addresses the other services on 127.0.0.1). Only Caddy listens publicly (port 80); the
+# API, Prometheus, Alertmanager, Grafana and the receiver listen on 127.0.0.1 only.
+# Grafana / Prometheus from your machine:  ssh -L 3000:127.0.0.1:3000 -L 9090:127.0.0.1:9090 user@server
+
+name: credit-risk
+
+x-service: &service
+  network_mode: host
+  restart: unless-stopped
+  logging:
+    driver: json-file
+    options: {max-size: 10m, max-file: "3"}
+
+services:
+  api:
+    <<: *service
+    build: ..
+    command: ["python", "-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", "8000"]
+    environment:
+      MOCK_MODEL: "true"  # until the API loads the trained model
+      MONITORING_BASELINE_PATH: monitoring/mock_baseline.json
+    volumes:
+      - ../monitoring:/srv/credit-api/monitoring:ro
+
+  alert-receiver:
+    <<: *service
+    build: ..
+    command: ["python", "-m", "uvicorn", "monitoring.webhook:app", "--host", "127.0.0.1", "--port", "9095"]
+    volumes:
+      - ../monitoring:/srv/credit-api/monitoring:ro
+
+  prometheus:
+    <<: *service
+    image: quay.io/prometheus/prometheus:v3.5.5
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --web.listen-address=127.0.0.1:9090
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=15d
+    volumes:
+      - ../monitoring:/etc/prometheus:ro
+      - prometheus-data:/prometheus
+
+  alertmanager:
+    <<: *service
+    image: quay.io/prometheus/alertmanager:v0.35.1
+    command:
+      - --config.file=/etc/alertmanager/alertmanager.yml
+      - --web.listen-address=127.0.0.1:9093
+      - --cluster.listen-address=
+      - --storage.path=/alertmanager
+    volumes:
+      - ../monitoring:/etc/alertmanager:ro
+      - alertmanager-data:/alertmanager
+
+  grafana:
+    <<: *service
+    image: grafana/grafana:13.3.2
+    environment:
+      GF_SERVER_HTTP_ADDR: 127.0.0.1
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?set GRAFANA_ADMIN_PASSWORD in deploy/.env}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_SERVER_ROOT_URL: https://${GRAFANA_HOST:?set GRAFANA_HOST in deploy/.env}/
+      GF_SECURITY_COOKIE_SECURE: "true"  # served over HTTPS by Caddy
+      CREDIT_GRAFANA_DASHBOARD_DIR: /etc/grafana/dashboards
+    volumes:
+      - ../monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ../monitoring/grafana/dashboards:/etc/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+
+  caddy:
+    <<: *service
+    image: caddy:2.11.9
+    environment:
+      API_HOST: ${API_HOST:?set API_HOST in deploy/.env}
+      GRAFANA_HOST: ${GRAFANA_HOST:?set GRAFANA_HOST in deploy/.env}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+
+volumes:
+  prometheus-data:
+  alertmanager-data:
+  grafana-data:
+  caddy-data:
