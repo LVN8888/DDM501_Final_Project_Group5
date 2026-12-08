@@ -92,15 +92,24 @@ docker run --rm -p 127.0.0.1:8000:8000 -e MOCK_MODEL=true credit-api  # mock
 
 CI builds the image with the model that the evaluation job pulled and checked. The deployment workflow pulls the same files and bakes them into the image on the server (see `deploy/README.md`).
 
-## Run Prometheus locally
+## API documentation
 
-From the repository root, start FastAPI in PowerShell with the mock model.
+To try the API locally, start FastAPI from the repository root in PowerShell with the mock model.
 
 ```powershell
 python -m pip install -r requirements.txt
 $env:MOCK_MODEL = "true"
 python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
+
+Open [Swagger UI](http://127.0.0.1:8000/docs) and expand `POST /predict`. Click **Try it out**, select the
+**Mock model** example, and click **Execute**. The response includes a probability of `0.25` and
+`model_version: "mock"`. When serving the trained model, choose the **Trained model** example to fill all
+required fields. The [OpenAPI specification](http://127.0.0.1:8000/openapi.json) is available as JSON.
+
+## Run Prometheus locally
+
+Start FastAPI with the mock model as shown in [API documentation](#api-documentation).
 
 With `prometheus` and `promtool` on your PATH, open another terminal in the repository root.
 
