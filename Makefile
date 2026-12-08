@@ -26,7 +26,7 @@ help:
 	$(info Checks)
 	$(info $(I)lint              ruff check)
 	$(info $(I)format            ruff format + ruff check --fix)
-	$(info $(I)test              unit tests: API + model registry)
+	$(info $(I)test              unit tests: API, model registry, training pipeline)
 	$(info $(I)monitoring-check  promtool / amtool checks, needs Docker)
 	$(info $(I)ci                lint + test + monitoring-check, as in CI)
 	$(info $(I)eda               run the EDA notebook and save its outputs)

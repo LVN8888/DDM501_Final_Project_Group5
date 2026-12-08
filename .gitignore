@@ -224,3 +224,6 @@ __marimo__/
 
 # Data: downloaded by eda/eda_german_credit.ipynb, never committed
 data/
+
+# Evaluation reports: written by python -m ml.evaluate, uploaded by CI as an artifact
+reports/

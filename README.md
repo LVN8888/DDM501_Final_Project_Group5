@@ -17,6 +17,7 @@ GitHub Actions runs on pull requests targeting `main`, pushes to `main`, and man
 |---|---|
 | Lint | `ruff check` (rules in `ruff.toml`); the other jobs start only when it passes |
 | API and monitoring checks | unit tests, `promtool` and `amtool` checks |
+| Training pipeline tests | `tests/test_ml.py` and `tests/test_registry.py` on Python 3.12 with `requirements-ml.txt`, on synthetic data |
 | Build and smoke-test API image | builds the container and calls `/health` and `/predict` with the mock model |
 | EDA notebook runs end to end | executes `eda/eda_german_credit.ipynb` when present and warns if `eda/outputs` no longer match |
 | Evaluate the registered model | see [Model release](#model-release); does nothing until `models/manifest.json` exists |
@@ -24,13 +25,43 @@ GitHub Actions runs on pull requests targeting `main`, pushes to `main`, and man
 
 After the checks pass on a push to `main`, the workflow publishes the tested image to `ghcr.io/lvn8888/ddm501_final_project_group5:sha-<commit-sha>`. It uses the repository's built-in `GITHUB_TOKEN`. A private package requires registry authentication to pull.
 
+## Training and evaluation
+
+The settings live in `ml/config.py` and follow the EDA (`eda/eda_german_credit.ipynb`, sections 1.2, 8 and 9).
+
+`python -m ml.train` (run through `make train`):
+
+1. Loads German Credit (OpenML 31, cached in `data/raw/`, never committed) and translates the OpenML labels to the corrected ones (Groemping 2019). It validates every column, level and range.
+2. Splits the rows 80/20, stratified, seed 42. The 20% test part is not touched here.
+3. Runs stratified 5-fold cross-validation three times on the 80% part. Each training row gets an out-of-fold (OOF) probability from models that never saw it.
+4. Picks the decision threshold with the lowest business cost on the OOF probabilities: 5 per approved defaulter, 1 per rejected good client. An applicant is rejected when P(bad) >= threshold. Fairness is measured on the same OOF predictions: approval-rate and error-rate gaps by sex (on the rows where sex is known) and by age group (<25 / >=25).
+5. Refits a random forest (300 trees, depth 8) on the 80% part and saves three files into `models/`:
+   - `model.joblib`: an sklearn pipeline that takes raw applicant columns and returns P(bad). It builds `monthly_payment` and `log_credit_amount` itself and merges the rare `purpose` levels. `personal_status` and `foreign_worker` are never used.
+   - `metadata.json`: the version, threshold, cost matrix, CV results, OOF fairness, feature importance, and a sha256 fingerprint of the test rows.
+   - `monitoring_baseline.json`: the threshold, OOF approval rate and training mean / standard deviation of the monitored request fields, in the format `MONITORING_BASELINE_PATH` expects.
+
+`python -m ml.evaluate` (`make evaluate`; CI runs it on the registered model):
+
+1. Re-creates the split and checks the fingerprint, so the test rows are exactly the ones held out at training time.
+2. Scores them once and applies the gates. The run fails when any gate fails.
+
+| Gate | Rule |
+|---|---|
+| Test ROC-AUC | >= 0.70 |
+| Test recall on bad | >= 0.60 |
+| Test cost per applicant | below the cheaper of approving or rejecting everyone (0.70 at a 30% bad rate) |
+| OOF demographic parity / equalized odds difference, sex | <= 0.10 / <= 0.20 |
+| OOF demographic parity / equalized odds difference, age group | <= 0.30 / <= 0.35 |
+
+Fairness gates use OOF predictions because the test groups are small (about 30 applicants under 25). Test fairness is reported with 95% Wilson intervals. The results are written to `reports/evaluation.json` and `reports/evaluation.md`, and shown in the CI job summary.
+
 ## Model release
 
 Models are trained locally, stored in Cloudflare R2, and evaluated by CI. Git only holds `models/manifest.json`, which says which version in R2 to use. Model files are never committed (`models/.gitignore`).
 
 1. Copy `.env.example` to `.env` (git-ignored) and fill in the R2 account ID, bucket and an "Object Read & Write" API token.
 2. Commit the training code, then run `make train`. It refuses to start while `ml/`, `configs/` or `requirements-ml.txt` have uncommitted changes, and remembers the commit the model is trained from. `python -m ml.train` saves the model files into `models/`.
-3. Run `make push-model`. It uploads every file of `models/` to `models/<version>/` in R2, where the version is the UTC time plus the training commit, and never overwrites an existing version. It writes `models/manifest.json` with each file's sha256, the training commit, and the Python and package versions.
+3. Run `make push-model`. It uploads every file of `models/` to `models/<version>/` in R2 and never overwrites an existing version. The version is the one `ml.train` wrote into `metadata.json`: the UTC training time plus the training commit. It writes `models/manifest.json` with each file's sha256, the training commit, and the Python and package versions.
 4. Commit and push `models/manifest.json`.
 
 CI then checks that the training code has not changed since the training commit and that Python and the packages in `requirements-ml.txt` match the manifest (`make check-model`). It downloads the files and verifies their sha256 (`make pull-model`), runs `python -m ml.evaluate` and uploads `reports/` as an artifact. If the code changed after training, the job fails and asks for a retrain. `make ci-model` runs the same steps locally.
