@@ -1,11 +1,11 @@
 from functools import lru_cache
 from typing import Annotated
 
-from fastapi import Depends, FastAPI, HTTPException, Response, status
+from fastapi import Body, Depends, FastAPI, HTTPException, Response, status
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 
 from app.metrics import RequestMetricsMiddleware, model_ready, registry
-from app.schemas import ModelInfo, PredictionRequest, PredictionResponse
+from app.schemas import PREDICTION_REQUEST_EXAMPLES, ModelInfo, PredictionRequest, PredictionResponse
 from app.service import (
     InvalidFeaturesError,
     ModelNotReadyError,
@@ -24,7 +24,7 @@ def get_prediction_service() -> PredictionService:
     return PredictionService(create_model(), load_baseline(baseline_path()))
 
 
-@app.get("/health", tags=["System"])
+@app.get("/health", tags=["System"], summary="Check API health")
 def health_check() -> dict[str, str]:
     return {"status": "ok"}
 
@@ -38,7 +38,7 @@ def metrics(
     return Response(content, media_type=CONTENT_TYPE_LATEST)
 
 
-@app.get("/model/info", response_model=ModelInfo, tags=["Model"])
+@app.get("/model/info", response_model=ModelInfo, tags=["Model"], summary="Check the model version and readiness")
 def model_info(
     service: Annotated[PredictionService, Depends(get_prediction_service)],
 ) -> ModelInfo:
@@ -49,13 +49,14 @@ def model_info(
     "/predict",
     response_model=PredictionResponse,
     tags=["Prediction"],
+    summary="Estimate probability of default",
     responses={
-        422: {"description": "Features do not match the model's input contract"},
+        422: {"description": "Invalid request body or features"},
         503: {"description": "Model is not configured or ready"},
     },
 )
 def predict(
-    request: PredictionRequest,
+    request: Annotated[PredictionRequest, Body(openapi_examples=PREDICTION_REQUEST_EXAMPLES)],
     service: Annotated[PredictionService, Depends(get_prediction_service)],
 ) -> PredictionResponse:
     try:
