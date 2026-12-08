@@ -10,13 +10,35 @@ on:
 permissions:
   contents: read
 
+# A new push to a pull request cancels its previous run; runs on main always finish.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 defaults:
   run:
     shell: bash
 
 jobs:
+  lint:
+    name: Lint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6.3.0
+        with:
+          python-version: '3.14'
+      - name: Ruff
+        run: |
+          python -m pip install ruff==0.17.6
+          ruff check --output-format=github .
+
   test:
     name: API and monitoring checks
+    needs: lint
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -45,6 +67,7 @@ jobs:
 
   container:
     name: Build and smoke-test API image
+    needs: lint
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -80,9 +103,107 @@ jobs:
           overwrite: true
           retention-days: 7
 
+  eda:
+    name: EDA notebook runs end to end
+    needs: lint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6.0.2
+        with:
+          persist-credentials: false
+      - name: Find the notebook
+        id: notebook
+        run: |
+          if [ -f eda/eda_german_credit.ipynb ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::No EDA notebook on this commit; nothing to run."
+          fi
+      - if: steps.notebook.outputs.present == 'true'
+        uses: actions/setup-python@v6.3.0
+        with:
+          python-version: '3.12'  # the version the committed outputs were produced with
+          cache: pip
+          cache-dependency-path: requirements-dev.txt
+      - if: steps.notebook.outputs.present == 'true'
+        name: Cache the German Credit download (public OpenML data, never committed)
+        uses: actions/cache@v6.1.0
+        with:
+          path: data/raw
+          key: german-credit-openml-31
+      - if: steps.notebook.outputs.present == 'true'
+        name: Run the notebook
+        run: |
+          python -m pip install -r requirements-dev.txt
+          python -m jupyter execute --timeout=600 eda/eda_german_credit.ipynb
+      - if: steps.notebook.outputs.present == 'true'
+        name: Compare result tables with the committed ones
+        run: |
+          if git diff --quiet -- eda/outputs; then
+            echo "Result tables match the committed eda/outputs."
+          else
+            git diff --stat -- eda/outputs
+            echo "::warning::eda/outputs differ from the committed tables: re-run the notebook (make eda) and commit them."
+          fi
+
+  model:
+    name: Evaluate the registered model
+    needs: lint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6.0.2
+        with:
+          persist-credentials: false
+          fetch-depth: 0  # the staleness check diffs against the training commit
+      - name: Read the model manifest
+        id: manifest
+        run: |
+          if [ -f models/manifest.json ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+            echo "python=$(jq -r '.environment.python' models/manifest.json)" >> "$GITHUB_OUTPUT"
+            jq -r '"Registered model `\(.model_version)` trained from commit `\(.train_commit[0:7])`"' \
+              models/manifest.json >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "present=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::No models/manifest.json yet: train locally and run make push-model to register a model."
+          fi
+      - if: steps.manifest.outputs.present == 'true'
+        uses: actions/setup-python@v6.3.0
+        with:
+          python-version: ${{ steps.manifest.outputs.python }}  # same Python as the training machine
+          cache: pip
+          cache-dependency-path: requirements-ml.txt
+      - if: steps.manifest.outputs.present == 'true'
+        name: Check the model matches this commit
+        run: |
+          python -m pip install -r requirements-ml.txt
+          python -m ml.registry check
+      - if: steps.manifest.outputs.present == 'true'
+        name: Pull the model from R2
+        env:
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+        run: python -m ml.registry pull
+      - if: steps.manifest.outputs.present == 'true'
+        name: Evaluate
+        run: python -m ml.evaluate
+      - if: always() && steps.manifest.outputs.present == 'true'
+        name: Upload the evaluation report
+        uses: actions/upload-artifact@v4.6.2
+        with:
+          name: model-evaluation
+          path: reports/
+          if-no-files-found: warn
+          retention-days: 30
+
   publish:
     name: Publish API image to GHCR
-    needs: [test, container]
+    needs: [test, container, model]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 10

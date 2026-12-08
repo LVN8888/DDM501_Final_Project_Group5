@@ -1,0 +1,4 @@
+# Model files live in R2, never in git. Only the manifest (which version to use) is committed.
+*
+!.gitignore
+!manifest.json

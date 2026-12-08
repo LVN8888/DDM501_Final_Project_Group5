@@ -4,7 +4,6 @@ from fastapi.routing import APIRoute
 from prometheus_client import CollectorRegistry, Counter, Gauge, Histogram
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-
 registry = CollectorRegistry()
 http_requests = Counter(
     "http_requests_total",

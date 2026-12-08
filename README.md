@@ -1,10 +1,41 @@
 # DDM501_Final_Project_Group5
 
+## Makefile
+
+`make help` lists every target. The recipes only call `python` and `docker`, so they work from PowerShell, cmd or Git Bash (GNU Make, for example `choco install make`). Pass another interpreter with `PYTHON=`, for example `make test PYTHON=.venv/Scripts/python`.
+
+```powershell
+make install-dev        # API + ML + lint + EDA dependencies
+make ci                 # lint + tests + Prometheus/Alertmanager checks, as in CI
+```
+
 ## CI/CD
 
-GitHub Actions runs the API tests, validates the Prometheus rules and Alertmanager configuration, and builds and smoke-tests the API container for pull requests targeting `main` and pushes to `main`. You can also run these checks manually from the Actions tab.
+GitHub Actions runs on pull requests targeting `main`, pushes to `main`, and manually from the Actions tab. A new push to a pull request cancels its previous run.
+
+| Job | What it checks |
+|---|---|
+| Lint | `ruff check` (rules in `ruff.toml`); the other jobs start only when it passes |
+| API and monitoring checks | unit tests, `promtool` and `amtool` checks |
+| Build and smoke-test API image | builds the container and calls `/health` and `/predict` with the mock model |
+| EDA notebook runs end to end | executes `eda/eda_german_credit.ipynb` when present and warns if `eda/outputs` no longer match |
+| Evaluate the registered model | see [Model release](#model-release); does nothing until `models/manifest.json` exists |
+| Publish API image to GHCR | pushes to `main` only, after the API, container and model jobs pass |
 
 After the checks pass on a push to `main`, the workflow publishes the tested image to `ghcr.io/lvn8888/ddm501_final_project_group5:sha-<commit-sha>`. It uses the repository's built-in `GITHUB_TOKEN`. A private package requires registry authentication to pull.
+
+## Model release
+
+Models are trained locally, stored in Cloudflare R2, and evaluated by CI. Git only holds `models/manifest.json`, which says which version in R2 to use. Model files are never committed (`models/.gitignore`).
+
+1. Copy `.env.example` to `.env` (git-ignored) and fill in the R2 account ID, bucket and an "Object Read & Write" API token.
+2. Commit the training code, then run `make train`. It refuses to start while `ml/`, `configs/` or `requirements-ml.txt` have uncommitted changes, and remembers the commit the model is trained from. `python -m ml.train` saves the model files into `models/`.
+3. Run `make push-model`. It uploads every file of `models/` to `models/<version>/` in R2, where the version is the UTC time plus the training commit, and never overwrites an existing version. It writes `models/manifest.json` with each file's sha256, the training commit, and the Python and package versions.
+4. Commit and push `models/manifest.json`.
+
+CI then checks that the training code has not changed since the training commit and that Python and the packages in `requirements-ml.txt` match the manifest (`make check-model`). It downloads the files and verifies their sha256 (`make pull-model`), runs `python -m ml.evaluate` and uploads `reports/` as an artifact. If the code changed after training, the job fails and asks for a retrain. `make ci-model` runs the same steps locally.
+
+Repository secrets needed by CI: `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET`. Give CI an "Object Read" token; only the training machine needs write access. `requirements-ml.txt` pins exact versions because the model is pickled and must load with the versions it was trained with.
 
 To build and run the same container locally in demo mode, run these commands from the repository root.
 
