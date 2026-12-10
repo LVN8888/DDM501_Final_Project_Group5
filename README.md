@@ -107,6 +107,29 @@ Open [Swagger UI](http://127.0.0.1:8000/docs) and expand `POST /predict`. Click 
 `model_version: "mock"`. When serving the trained model, choose the **Trained model** example to fill all
 required fields. The [OpenAPI specification](http://127.0.0.1:8000/openapi.json) is available as JSON.
 
+## Credit risk interface
+
+The Streamlit interface calls `/health`, `/model/info`, and `/predict`. Its form opens with a sample applicant.
+Loan amounts can be entered in DM or VND. For VND, enter the VND-per-DM conversion rate. The interface
+converts and rounds the amount to DM before sending it to the model, which was trained on the German Credit dataset.
+From the repository root in PowerShell, install the interface dependencies and start FastAPI in mock mode.
+
+```powershell
+python -m pip install -r requirements-ui.txt
+$env:MOCK_MODEL = "true"
+python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+```
+
+Open a second terminal in the repository root and run the UI.
+
+```powershell
+python -m streamlit run credit_risk_ui.py --server.address 127.0.0.1 --server.port 8501
+```
+
+Open the [interface](http://127.0.0.1:8501) and click **Đánh giá hồ sơ** to submit the sample. Mock mode
+returns a fixed 25% probability. To use another API instance, enter its address in the UI.
+The UI also works with the trained model once the API reports that it is ready.
+
 ## Run Prometheus locally
 
 Start FastAPI with the mock model as shown in [API documentation](#api-documentation).

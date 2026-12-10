@@ -1,0 +1,21 @@
+[theme]
+base = "light"
+primaryColor = "#264D9A"
+backgroundColor = "#FFFFFF"
+secondaryBackgroundColor = "#F4F6FA"
+textColor = "#172D48"
+font = "Inter:https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap, sans-serif"
+headingFont = "Inter"
+baseRadius = "0.65rem"
+buttonRadius = "0.5rem"
+borderColor = "#E2E8F0"
+showWidgetBorder = true
+paddingTop = "1rem"
+paddingBottom = "3rem"
+
+[theme.sidebar]
+backgroundColor = "#F5F7FB"
+secondaryBackgroundColor = "#FFFFFF"
+
+[browser]
+gatherUsageStats = false
