@@ -12,7 +12,13 @@
 }
 
 {$API_HOST} {
-	import api
+	redir /ui /ui/ 308
+	handle /ui/* {
+		reverse_proxy 127.0.0.1:8501
+	}
+	handle {
+		import api
+	}
 }
 
 # Grafana has its own login (admin password in deploy/.env, sign-up disabled).

@@ -1,7 +1,12 @@
 **
 !Dockerfile
+!Dockerfile.ui
 !requirements.txt
+!requirements-ui.txt
 !requirements-ml.txt
+!credit_risk_ui.py
+!.streamlit/
+!.streamlit/**
 !app/
 !app/**
 !ml/

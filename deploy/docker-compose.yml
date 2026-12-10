@@ -1,11 +1,11 @@
-# Single-server deployment: API + Prometheus + Alertmanager + Grafana + alert receiver, behind Caddy.
+# Single-server deployment: API + UI + monitoring stack, behind Caddy.
 #
 #   cd deploy && cp .env.example .env   (set GRAFANA_ADMIN_PASSWORD)
 #   docker compose up -d --build
 #
 # Every service uses the host network, so the configuration in monitoring/ works unchanged
-# (it addresses the other services on 127.0.0.1). Only Caddy listens publicly (port 80); the
-# API, Prometheus, Alertmanager, Grafana and the receiver listen on 127.0.0.1 only.
+# (it addresses the other services on 127.0.0.1). Only Caddy listens publicly on ports 80/443; the
+# API, UI, Prometheus, Alertmanager, Grafana and the receiver listen on 127.0.0.1 only.
 # Grafana / Prometheus from your machine:  ssh -L 3000:127.0.0.1:3000 -L 9090:127.0.0.1:9090 user@server
 
 name: credit-risk
@@ -29,6 +29,24 @@ services:
       MOCK_MODEL: ${MOCK_MODEL:-false}
     volumes:
       - ../monitoring:/srv/credit-api/monitoring:ro
+
+  ui:
+    <<: *service
+    build:
+      context: ..
+      dockerfile: Dockerfile.ui
+    command:
+      - python
+      - -m
+      - streamlit
+      - run
+      - credit_risk_ui.py
+      - --server.address=127.0.0.1
+      - --server.port=8501
+      - --server.headless=true
+      - --server.baseUrlPath=ui
+    environment:
+      CREDIT_API_URL: http://127.0.0.1:8000
 
   alert-receiver:
     <<: *service

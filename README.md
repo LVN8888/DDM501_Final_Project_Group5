@@ -129,6 +129,7 @@ python -m streamlit run credit_risk_ui.py --server.address 127.0.0.1 --server.po
 Open the [interface](http://127.0.0.1:8501) and click **Đánh giá hồ sơ** to submit the sample. Mock mode
 returns a fixed 25% probability. To use another API instance, enter its address in the UI.
 The UI also works with the trained model once the API reports that it is ready.
+On the deployed server, open the UI at `https://<API_HOST>/ui/`.
 
 ## Run Prometheus locally
 

@@ -132,8 +132,12 @@ jobs:
         run: |
           curl --fail --silent --show-error --retry 5 --retry-all-errors --retry-delay 3 --max-time 10 \
             "$PUBLIC_HEALTH_URL" | jq -e '.status == "ok"'
+          PUBLIC_UI_URL="${PUBLIC_HEALTH_URL%/health}/ui/"
+          curl --fail --silent --show-error --retry 5 --retry-all-errors --retry-delay 3 --max-time 10 \
+            "$PUBLIC_UI_URL" --output /dev/null
           # shellcheck disable=SC2016  # the backticks are Markdown
           printf 'Deployed `%s` to %s\n' "$RELEASE" "$PUBLIC_HEALTH_URL" >> "$GITHUB_STEP_SUMMARY"
+          printf 'Streamlit UI: %s\n' "$PUBLIC_UI_URL" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Remove the key
         if: always()

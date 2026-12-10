@@ -4,8 +4,9 @@ One Linux VM with Docker runs the API and its monitoring stack with `docker comp
 
 | Service | Listens on | Purpose |
 |---|---|---|
-| `caddy` | `:80`, `:443` (public) | HTTPS for `API_HOST` (the API) and `GRAFANA_HOST` (Grafana); plain HTTP to the API on the bare IP; never serves `/metrics` |
+| `caddy` | `:80`, `:443` (public) | HTTPS for `API_HOST` (API at `/`, UI at `/ui/`) and `GRAFANA_HOST`; plain HTTP to the API on the bare IP; never serves `/metrics` |
 | `api` | `127.0.0.1:8000` | FastAPI with the trained model baked into the image, or the mock with `MOCK_MODEL=true` in `shared/.env` |
+| `ui` | `127.0.0.1:8501` | Streamlit interface, available at `https://<API_HOST>/ui/` and connected to the local API |
 | `prometheus` | `127.0.0.1:9090` | scrapes the API every 15 s, evaluates `monitoring/alert_rules.yml` |
 | `alertmanager` | `127.0.0.1:9093` | routes alerts to the receiver |
 | `alert-receiver` | `127.0.0.1:9095` | `monitoring/webhook.py`, prints each notification as a JSON line |
@@ -24,7 +25,7 @@ Every service uses the host network, so the files in `monitoring/` work unchange
   shared/.env          GRAFANA_ADMIN_PASSWORD, API_HOST, GRAFANA_HOST, MOCK_MODEL (mode 600, never in git)
 ```
 
-`deploy/remote-deploy.sh <release>` starts a release with `docker compose up -d --build`. It waits until `/health` answers and `/model/info` reports `ready`, then points `current` at the release. If the check fails within 60 seconds, it starts the previous release again and exits 1. Prometheus, Alertmanager and Grafana keep their data in named volumes, so the data survives every deployment.
+`deploy/remote-deploy.sh <release>` starts a release with `docker compose up -d --build`. It waits until the API health and model readiness checks pass and the UI responds at its internal health endpoint, then points `current` at the release. If a check fails within 60 seconds, it starts the previous release again and exits 1. Prometheus, Alertmanager and Grafana keep their data in named volumes, so the data survives every deployment.
 
 ## Continuous deployment (GitHub Actions)
 
