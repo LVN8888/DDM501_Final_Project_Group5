@@ -1,0 +1,54 @@
+name: credit-risk-external
+
+services:
+  prometheus:
+    image: quay.io/prometheus/prometheus:v3.5.5
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=7d
+    ports:
+      - "127.0.0.1:9190:9090"
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./alert_rules.yml:/etc/prometheus/alert_rules.yml:ro
+      - type: bind
+        source: ${CREDIT_API_TARGETS_FILE:?set the path to the external health-check targets file}
+        target: /etc/prometheus/targets.yml
+        read_only: true
+        bind:
+          create_host_path: false
+      - prometheus-data:/prometheus
+
+  blackbox-exporter:
+    image: quay.io/prometheus/blackbox-exporter:v0.30.0
+    restart: unless-stopped
+    command: ["--config.file=/etc/blackbox_exporter/config.yml"]
+    volumes:
+      - ./blackbox.yml:/etc/blackbox_exporter/config.yml:ro
+
+  alertmanager:
+    image: quay.io/prometheus/alertmanager:v0.35.1
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/alertmanager/alertmanager.yml
+      - --cluster.listen-address=
+      - --storage.path=/alertmanager
+    volumes:
+      - ./alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+      - alertmanager-data:/alertmanager
+
+  alert-receiver:
+    build: ../..
+    restart: unless-stopped
+    command: ["python", "-m", "uvicorn", "monitoring.webhook:app", "--host", "0.0.0.0", "--port", "9095"]
+    environment:
+      ZALO_BOT_TOKEN: ${ZALO_BOT_TOKEN:?set the Zalo Bot token}
+      ZALO_CHAT_ID: ${ZALO_CHAT_ID:?set the Zalo group chat ID}
+    volumes:
+      - ..:/srv/credit-api/monitoring:ro
+
+volumes:
+  prometheus-data:
+  alertmanager-data:

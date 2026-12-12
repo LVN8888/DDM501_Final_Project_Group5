@@ -1,0 +1,12 @@
+route:
+  receiver: zalo-webhook
+  group_by: ['alertname', 'instance']
+  group_wait: 5s
+  group_interval: 15s
+  repeat_interval: 4h
+
+receivers:
+  - name: zalo-webhook
+    webhook_configs:
+      - url: http://alert-receiver:9095/alerts
+        send_resolved: true

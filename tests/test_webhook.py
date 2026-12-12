@@ -30,7 +30,11 @@ def notification(*alerts: tuple[str, str]) -> Notification:
 
 class ZaloWebhookTests(unittest.TestCase):
     def setUp(self) -> None:
-        self.enterContext(patch.dict("os.environ", {"ZALO_BOT_TOKEN": BOT_TOKEN, "ZALO_CHAT_ID": CHAT_ID}))
+        self.enterContext(
+            patch.dict(
+                "os.environ", {"ZALO_BOT_TOKEN": BOT_TOKEN, "ZALO_CHAT_ID": CHAT_ID, "ZALO_API_DOWN_ENABLED": "true"}
+            )
+        )
         self.logs = self.enterContext(redirect_stdout(io.StringIO()))
         self.urlopen = self.enterContext(patch("monitoring.webhook.urlopen"))
 
@@ -47,6 +51,38 @@ class ZaloWebhookTests(unittest.TestCase):
                     {"chat_id": CHAT_ID, "text": f"[CreditAPIDown] {text} (127.0.0.1:8000)"},
                 )
         self.assertEqual(self.urlopen.call_count, 2)
+
+    def test_overload_and_external_alerts_send_both_states(self) -> None:
+        cases = (
+            ("CreditAPIHighLatency", "Độ trễ p95 của API vượt 500 ms", "Cảnh báo độ trễ API đã kết thúc"),
+            (
+                "CreditAPIHighErrorRate",
+                "Tỷ lệ lỗi HTTP 5xx của API vượt 5%",
+                "Cảnh báo tỷ lệ lỗi HTTP 5xx đã kết thúc",
+            ),
+            (
+                "CreditServerUnreachable",
+                "Không xác nhận được API tín dụng từ bên ngoài",
+                "API tín dụng đã truy cập được từ bên ngoài",
+            ),
+        )
+        for alertname, firing, resolved in cases:
+            for state, text in (("firing", firing), ("resolved", resolved)):
+                with self.subTest(alertname=alertname, state=state):
+                    self.urlopen.return_value = io.BytesIO(b'{"ok": true}')
+                    receive_alerts(notification((state, alertname)))
+                    request = self.urlopen.call_args.args[0]
+                    self.assertEqual(json.loads(request.data)["text"], f"[{alertname}] {text} (127.0.0.1:8000)")
+        self.assertEqual(self.urlopen.call_count, 6)
+
+    def test_local_api_down_messages_can_be_silenced_with_an_external_monitor(self) -> None:
+        with patch.dict("os.environ", {"ZALO_API_DOWN_ENABLED": "false"}):
+            receive_alerts(notification(("firing", "CreditAPIDown"), ("resolved", "CreditAPIDown")))
+            self.urlopen.assert_not_called()
+
+            self.urlopen.return_value = io.BytesIO(b'{"ok": true}')
+            receive_alerts(notification(("firing", "CreditAPIHighLatency")))
+            self.urlopen.assert_called_once()
 
     def test_other_alerts_and_pending_events_are_logged(self) -> None:
         receive_alerts(notification(("firing", "CreditModelNotReady"), ("pending", "CreditAPIDown")))

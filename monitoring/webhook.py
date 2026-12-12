@@ -7,10 +7,23 @@ from urllib.request import Request, urlopen
 from fastapi import FastAPI, HTTPException, status
 from pydantic import BaseModel
 
-API_DOWN_ALERT = "CreditAPIDown"
 ZALO_MESSAGES = {
-    "firing": "API tín dụng không phản hồi",
-    "resolved": "API tín dụng đã phục hồi",
+    "CreditAPIDown": {
+        "firing": "API tín dụng không phản hồi",
+        "resolved": "API tín dụng đã phục hồi",
+    },
+    "CreditAPIHighLatency": {
+        "firing": "Độ trễ p95 của API vượt 500 ms",
+        "resolved": "Cảnh báo độ trễ API đã kết thúc",
+    },
+    "CreditAPIHighErrorRate": {
+        "firing": "Tỷ lệ lỗi HTTP 5xx của API vượt 5%",
+        "resolved": "Cảnh báo tỷ lệ lỗi HTTP 5xx đã kết thúc",
+    },
+    "CreditServerUnreachable": {
+        "firing": "Không xác nhận được API tín dụng từ bên ngoài",
+        "resolved": "API tín dụng đã truy cập được từ bên ngoài",
+    },
 }
 
 
@@ -46,6 +59,7 @@ def send_zalo_message(text: str, token: str, chat_id: str) -> None:
 
 @app.post("/alerts", status_code=status.HTTP_204_NO_CONTENT)
 def receive_alerts(notification: Notification) -> None:
+    api_down_enabled = os.getenv("ZALO_API_DOWN_ENABLED", "true").strip().lower() != "false"
     messages = []
     for alert in notification.alerts:
         alertname = alert.labels.get("alertname")
@@ -57,9 +71,12 @@ def receive_alerts(notification: Notification) -> None:
             "summary": alert.annotations.get("summary"),
         }
         print(json.dumps(event), flush=True)
-        if alertname == API_DOWN_ALERT and alert.status in ZALO_MESSAGES:
+        if alertname == "CreditAPIDown" and not api_down_enabled:
+            continue
+        message = ZALO_MESSAGES.get(alertname, {}).get(alert.status)
+        if message is not None:
             source = f" ({instance})" if instance else ""
-            messages.append(f"[{API_DOWN_ALERT}] {ZALO_MESSAGES[alert.status]}{source}")
+            messages.append(f"[{alertname}] {message}{source}")
 
     if not messages:
         return

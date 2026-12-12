@@ -126,8 +126,46 @@ when `CreditAPIDown` fires and another when Prometheus can scrape the API again.
 one minute of failed scrapes. Allow for the alert evaluation and Alertmanager's grouping delay
 when testing. A prolonged outage can trigger a reminder every four hours.
 
+The receiver also sends Zalo messages when `CreditAPIHighLatency` (p95 above 500 ms) or `CreditAPIHighErrorRate` (5xx above 5%) fires or clears. Both rules use a five-minute measurement window.
+
 Leaving both settings empty enables log-only delivery. If Zalo rejects a message or is unreachable,
 the receiver returns an error so Alertmanager can retry.
+
+## Detect outages from another host
+
+Deploy the stack below on a separate always-on host. It runs Blackbox Exporter, Prometheus, Alertmanager
+and the Zalo receiver on that host so the alert can still reach Zalo while the API VM is unreachable.
+The external probe expects HTTP 200 and the API's healthy JSON response. It fires `CreditServerUnreachable`
+after one minute without a successful check and clears when the probe succeeds again. The alert tells
+you the public API is unreachable or the probe could not run. Check the VM, network and proxy to identify the cause.
+
+From the repository root **on the monitoring host**, prepare the local settings.
+
+```bash
+mkdir -p "$HOME/credit-risk-monitor"
+cp -n monitoring/external/targets.example.yml "$HOME/credit-risk-monitor/targets.yml"
+cp -n monitoring/external/.env.example "$HOME/credit-risk-monitor/.env"
+chmod 600 "$HOME/credit-risk-monitor/.env"
+```
+
+Edit `targets.yml` and replace the sample URL with `https://<API_HOST>/health` for the API VM.
+In the monitor's `.env`, set `CREDIT_API_TARGETS_FILE` to the absolute path of `targets.yml`.
+Set `ZALO_BOT_TOKEN` and `ZALO_CHAT_ID` for the Zalo group, then start the monitor.
+
+```bash
+docker compose --env-file "$HOME/credit-risk-monitor/.env" \
+  -f monitoring/external/docker-compose.yml up -d --build
+curl -fsS http://127.0.0.1:9190/-/ready
+```
+
+Open Prometheus on `127.0.0.1:9190` from the monitoring host and check that `probe_success` is 1.
+On a demo target, take the endpoint offline for longer than one minute, check the outage message,
+then restore it and check the recovery message. Use the external monitor's receiver logs to diagnose delivery.
+
+Once the external probe is working, set `ZALO_API_DOWN_ENABLED=false` in
+`~/credit-risk/shared/.env` on the **API VM** and recreate its `alert-receiver`.
+The external monitor then handles Zalo outage and recovery messages, and the API VM sends the latency and 5xx messages.
+
 
 ## Operations
 

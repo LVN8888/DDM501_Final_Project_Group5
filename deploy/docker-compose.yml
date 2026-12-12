@@ -55,6 +55,7 @@ services:
     environment:
       ZALO_BOT_TOKEN: ${ZALO_BOT_TOKEN:-}
       ZALO_CHAT_ID: ${ZALO_CHAT_ID:-}
+      ZALO_API_DOWN_ENABLED: ${ZALO_API_DOWN_ENABLED:-true}
     volumes:
       - ../monitoring:/srv/credit-api/monitoring:ro
 
