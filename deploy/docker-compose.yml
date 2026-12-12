@@ -1,11 +1,13 @@
-# Single-server deployment: API + UI + monitoring stack, behind Caddy.
+# Single-server deployment: API + UI + monitoring stack + training pipeline (Postgres, MLflow,
+# Airflow), behind Caddy.
 #
-#   cd deploy && cp .env.example .env   (set GRAFANA_ADMIN_PASSWORD)
+#   cd deploy && cp .env.example .env   (fill in the passwords and keys, see .env.example)
 #   docker compose up -d --build
 #
 # Every service uses the host network, so the configuration in monitoring/ works unchanged
-# (it addresses the other services on 127.0.0.1). Only Caddy listens publicly on ports 80/443; the
-# API, UI, Prometheus, Alertmanager, Grafana and the receiver listen on 127.0.0.1 only.
+# (it addresses the other services on 127.0.0.1). Only Caddy listens publicly on ports 80/443;
+# everything else listens on 127.0.0.1 only: API 8000, UI 8501, Prometheus 9090, Alertmanager 9093,
+# receiver 9095, Grafana 3000, Postgres 5432, MLflow 5000, Airflow 8080.
 # Grafana / Prometheus from your machine:  ssh -L 3000:127.0.0.1:3000 -L 9090:127.0.0.1:9090 user@server
 
 name: credit-risk
@@ -16,6 +18,28 @@ x-service: &service
   logging:
     driver: json-file
     options: {max-size: 10m, max-file: "3"}
+
+# Shared by every Airflow component. The image is built once, by airflow-init (Dockerfile.airflow).
+x-airflow: &airflow
+  <<: *service
+  image: credit-risk-airflow:local
+  pull_policy: never
+  environment: &airflow-env
+    AIRFLOW__CORE__EXECUTOR: LocalExecutor
+    AIRFLOW__CORE__AUTH_MANAGER: airflow.providers.fab.auth_manager.fab_auth_manager.FabAuthManager
+    AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+    AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "true"
+    AIRFLOW__CORE__PARALLELISM: "4"
+    AIRFLOW__CORE__FERNET_KEY: ${AIRFLOW_FERNET_KEY:?set AIRFLOW_FERNET_KEY in deploy/.env}
+    AIRFLOW__CORE__EXECUTION_API_SERVER_URL: http://127.0.0.1:8080/execution/
+    AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://credit:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in deploy/.env}@127.0.0.1:5432/airflow
+    AIRFLOW__API__BASE_URL: https://${AIRFLOW_HOST:?set AIRFLOW_HOST in deploy/.env}
+    AIRFLOW__API__SECRET_KEY: ${AIRFLOW_API_SECRET_KEY:?set AIRFLOW_API_SECRET_KEY in deploy/.env}
+    AIRFLOW__API__EXPOSE_CONFIG: "false"
+    AIRFLOW__API_AUTH__JWT_SECRET: ${AIRFLOW_JWT_SECRET:?set AIRFLOW_JWT_SECRET in deploy/.env}
+    MLFLOW_TRACKING_URI: http://127.0.0.1:5000
+  volumes:
+    - airflow-logs:/opt/airflow/logs
 
 services:
   api:
@@ -105,12 +129,131 @@ services:
     environment:
       API_HOST: ${API_HOST:?set API_HOST in deploy/.env}
       GRAFANA_HOST: ${GRAFANA_HOST:?set GRAFANA_HOST in deploy/.env}
+      AIRFLOW_HOST: ${AIRFLOW_HOST:?set AIRFLOW_HOST in deploy/.env}
+      MLFLOW_HOST: ${MLFLOW_HOST:?set MLFLOW_HOST in deploy/.env}
+      MLFLOW_BASIC_AUTH_USER: ${MLFLOW_BASIC_AUTH_USER:?set MLFLOW_BASIC_AUTH_USER in deploy/.env}
+      MLFLOW_BASIC_AUTH_HASH: ${MLFLOW_BASIC_AUTH_HASH:?set MLFLOW_BASIC_AUTH_HASH in deploy/.env}
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy-data:/data
+
+  # ---------------------------------------------------------------- training pipeline
+  # Postgres holds the Airflow metadata (database airflow) and the MLflow tracking and
+  # registry data (database mlflow). Data files, models and MLflow artifacts are not stored here.
+  postgres:
+    <<: *service
+    image: postgres:17.12-alpine
+    command: ["postgres", "-c", "listen_addresses=127.0.0.1", "-c", "port=5432"]
+    environment:
+      POSTGRES_USER: credit
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in deploy/.env}
+      POSTGRES_DB: airflow
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./postgres/init:/docker-entrypoint-initdb.d:ro  # runs once, on an empty data volume
+    healthcheck:
+      test: ["CMD", "pg_isready", "--host=127.0.0.1", "--username=credit", "--dbname=airflow"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  # Experiment tracking and model registry. Artifacts go to MLFLOW_ARTIFACTS_DESTINATION
+  # (s3://<bucket>/mlflow on R2, or the local volume until R2 credentials are set); clients upload
+  # them through this server (--serve-artifacts), so they need no storage credentials.
+  mlflow:
+    <<: *service
+    build: ./mlflow
+    image: credit-risk-mlflow:local
+    command:
+      - mlflow
+      - server
+      - --host=127.0.0.1
+      - --port=5000
+      - --workers=1
+      - --backend-store-uri=postgresql+psycopg2://credit@127.0.0.1:5432/mlflow  # password: PGPASSWORD
+      - --artifacts-destination=${MLFLOW_ARTIFACTS_DESTINATION:-/mlflow/artifacts}
+      - --serve-artifacts
+      # Behind Caddy the browser sends Host and Origin for the public name; MLflow rejects both
+      # unless they are listed here (the UI's POST requests fail with 403 otherwise).
+      - --allowed-hosts=${MLFLOW_HOST},127.0.0.1:5000,localhost:5000
+      - --cors-allowed-origins=https://${MLFLOW_HOST}
+    environment:
+      PGPASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in deploy/.env}
+      # No GenAI jobs (online scoring, trace archival): without this the server starts a job
+      # runner with 8 extra worker processes, about 1.6 GB of memory.
+      MLFLOW_SERVER_ENABLE_JOB_EXECUTION: "false"
+      MLFLOW_S3_ENDPOINT_URL: https://${R2_ACCOUNT_ID:-unset}.r2.cloudflarestorage.com
+      AWS_ACCESS_KEY_ID: ${R2_ACCESS_KEY_ID:-}
+      AWS_SECRET_ACCESS_KEY: ${R2_SECRET_ACCESS_KEY:-}
+      AWS_DEFAULT_REGION: auto
+    volumes:
+      - mlflow-artifacts:/mlflow/artifacts
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  # Airflow 3 with the LocalExecutor: tasks run inside airflow-scheduler. One image (Dockerfile.airflow)
+  # for every component; airflow-init builds it, migrates the database and creates the admin user.
+  airflow-init:
+    <<: *airflow
+    build:
+      context: ..
+      dockerfile: Dockerfile.airflow
+    restart: "no"
+    command: ["version"]
+    environment:
+      <<: *airflow-env
+      _AIRFLOW_DB_MIGRATE: "true"
+      _AIRFLOW_WWW_USER_CREATE: "true"
+      _AIRFLOW_WWW_USER_USERNAME: admin
+      _AIRFLOW_WWW_USER_PASSWORD: ${AIRFLOW_ADMIN_PASSWORD:?set AIRFLOW_ADMIN_PASSWORD in deploy/.env}
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  airflow-api-server:
+    <<: *airflow
+    command: ["api-server", "--host", "127.0.0.1", "--port", "8080", "--workers", "1", "--proxy-headers"]
+    cpus: 0.5
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "http://127.0.0.1:8080/api/v2/monitor/health"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 60s
+    depends_on:
+      airflow-init:
+        condition: service_completed_successfully
+
+  airflow-scheduler:
+    <<: *airflow
+    command: ["scheduler"]
+    cpus: 1.0  # training runs here; the API keeps the other core
+    depends_on:
+      airflow-init:
+        condition: service_completed_successfully
+
+  airflow-dag-processor:
+    <<: *airflow
+    command: ["dag-processor"]
+    cpus: 0.5
+    depends_on:
+      airflow-init:
+        condition: service_completed_successfully
+
+  airflow-triggerer:
+    <<: *airflow
+    command: ["triggerer"]
+    cpus: 0.5
+    depends_on:
+      airflow-init:
+        condition: service_completed_successfully
 
 volumes:
   prometheus-data:
   alertmanager-data:
   grafana-data:
   caddy-data:
+  postgres-data:
+  mlflow-artifacts:
+  airflow-logs:

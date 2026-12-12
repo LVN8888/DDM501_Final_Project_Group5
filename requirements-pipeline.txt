@@ -1,0 +1,3 @@
+# Extra packages for the training pipeline's virtualenv (/opt/ml-venv in Dockerfile.airflow),
+# installed together with requirements-ml.txt so its exact pins win.
+mlflow-skinny==3.18.1

@@ -6,8 +6,9 @@
 #   ~/credit-risk/current               symlink to the release that is live
 #   ~/credit-risk/shared/.env           secrets and host names (see deploy/.env.example), never in git
 #
-# Starts the release, waits until the API is ready and the UI health endpoint responds, then
-# points `current` at it. If the check fails it starts the previous release again and exits 1.
+# Starts the release's serving stack, waits until the API is ready and the UI health endpoint
+# responds, then points `current` at it and starts the training pipeline (a pipeline failure only
+# warns). If the serving check fails it starts the previous release again and exits 1.
 set -euo pipefail
 
 release=${1:?usage: remote-deploy.sh <release>}
@@ -39,12 +40,41 @@ healthy() {
   return 1
 }
 
+# The training pipeline (Postgres, MLflow, Airflow) is started after the serving stack is live and
+# never decides the deployment: serving does not depend on it.
+pipeline_services() { compose "$1" config --services | grep -E '^(postgres|mlflow|airflow-)' || true; }
+serving_services() { compose "$1" config --services | grep -vE '^(postgres|mlflow|airflow-)'; }
+
+start_pipeline() {
+  local dir=$1
+  mapfile -t services < <(pipeline_services "$dir")
+  [ "${#services[@]}" -gt 0 ] || return 0
+  echo "starting the training pipeline: ${services[*]}"
+  if ! compose "$dir" up -d --build "${services[@]}"; then
+    echo "::warning::the training pipeline did not start; serving is not affected"
+    compose "$dir" logs --tail 50 airflow-init mlflow >&2 || true
+    return 0
+  fi
+  for _ in $(seq 1 40); do
+    if curl -fsS --max-time 3 http://127.0.0.1:5000/health >/dev/null 2>&1 &&
+      curl -fsS --max-time 3 http://127.0.0.1:8080/api/v2/monitor/health >/dev/null 2>&1; then
+      echo "training pipeline is up: MLflow $(curl -fsS http://127.0.0.1:5000/version 2>/dev/null)," \
+        "Airflow $(curl -fsS http://127.0.0.1:8080/api/v2/monitor/health 2>/dev/null)"
+      return 0
+    fi
+    sleep 3
+  done
+  echo "::warning::MLflow or the Airflow API server is not healthy yet; serving is not affected"
+}
+
 echo "deploying release $release"
-compose "$new" up -d --build --remove-orphans
+mapfile -t serving < <(serving_services "$new")
+compose "$new" up -d --build --remove-orphans "${serving[@]}"
 
 if healthy true; then
   ln -sfn "$new" "$base/current"
   echo "release $release is live: $(curl -fsS http://127.0.0.1:8000/model/info)"
+  start_pipeline "$new"
   # Keep the newest $keep releases (never the live one); drop dangling images.
   # shellcheck disable=SC2012  # release names are commit hashes
   ls -1dt "$base"/releases/*/ | tail -n +"$((keep + 1))" | while read -r old; do
