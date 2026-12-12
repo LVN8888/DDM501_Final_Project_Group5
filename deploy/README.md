@@ -29,7 +29,7 @@ Every service uses the host network, so the files in `monitoring/` work unchange
 
 ## Continuous deployment (GitHub Actions)
 
-`.github/workflows/deploy.yml` runs after the "Credit Risk API CI/CD" workflow succeeds on a push to `main`. It can also be started by hand from the Actions tab with any commit, which is how to roll back. It:
+`.github/workflows/deploy.yml` is the last job ("Deploy") of the "Credit Risk API CI/CD" workflow. It runs on a push to `main` that changes something the server runs (the API, the model, the images, the UI, `monitoring/` or `deploy/`), once the checks that change needs have passed. A push that only changes documentation, `experiments/` or the EDA notebook is not deployed. The workflow can also be started by hand from the Actions tab ("Deploy to the server", Run workflow) with any commit, which is how to roll back. It:
 
 1. pulls the model named in `models/manifest.json` from R2 and checks every file's sha256 (repository secrets `R2_*`; the server never holds R2 credentials);
 2. loads the deploy key and the pinned host keys from secrets (the connection fails if the server's host key is different);
@@ -39,7 +39,7 @@ Every service uses the host network, so the files in `monitoring/` work unchange
 
 The API serves the trained model unless `MOCK_MODEL=true` is set in `shared/.env`. A commit without `models/manifest.json` (or a model that fails to load) is not ready with `MOCK_MODEL=false`, so the deployment rolls back. Rolling back to an older commit also brings back that commit's model.
 
-Only one deployment runs at a time. Workflows triggered by `workflow_run` only run from the default branch, so this one starts working once it is merged into `main`.
+Only one deployment runs at a time; a second one waits for the first to finish.
 
 ### One-time setup
 

@@ -20,6 +20,59 @@ defaults:
     shell: bash
 
 jobs:
+  # Lists the changed files and decides which jobs below are needed (.github/scripts/changed-areas.sh).
+  # A job that is not needed is skipped; GitHub counts a skipped job as passed for required checks.
+  changes:
+    name: Find what changed
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      api_tests: ${{ steps.areas.outputs.api_tests }}
+      ml_tests: ${{ steps.areas.outputs.ml_tests }}
+      image: ${{ steps.areas.outputs.image }}
+      ui: ${{ steps.areas.outputs.ui }}
+      eda: ${{ steps.areas.outputs.eda }}
+      deploy: ${{ steps.areas.outputs.deploy }}
+    steps:
+      - uses: actions/checkout@v6.0.2
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Map the changed files to jobs
+        id: areas
+        env:
+          EVENT: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+        run: |
+          case "$EVENT" in
+            pull_request) base="$PR_BASE" ;;
+            push) base="$PUSH_BEFORE" ;;
+            *) base="" ;;  # manual run: everything
+          esac
+          if [ -n "$base" ] && git cat-file -e "$base^{commit}" 2>/dev/null; then
+            git diff --name-only "$base" HEAD > changed.txt
+            areas="$(bash .github/scripts/changed-areas.sh < changed.txt)"
+          else
+            echo "::notice::No comparable base commit ($EVENT): running every job."
+            : > changed.txt
+            areas="$(bash .github/scripts/changed-areas.sh --all)"
+          fi
+          echo "$areas" >> "$GITHUB_OUTPUT"
+          {
+            echo "### Jobs needed by this change"
+            echo
+            echo "| Job | Runs |"
+            echo "|---|---|"
+            sed 's/=/ | /; s/^/| /; s/$/ |/' <<< "$areas"
+            echo
+            echo "<details><summary>$(wc -l < changed.txt) changed files</summary>"
+            echo
+            sed 's/^/- /' changed.txt
+            echo
+            echo "</details>"
+          } >> "$GITHUB_STEP_SUMMARY"
+
   lint:
     name: Lint
     runs-on: ubuntu-24.04
@@ -38,7 +91,8 @@ jobs:
 
   test:
     name: API and monitoring checks
-    needs: lint
+    needs: [lint, changes]
+    if: needs.changes.outputs.api_tests == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -67,7 +121,8 @@ jobs:
 
   container:
     name: Build and smoke-test API image
-    needs: [lint, model]
+    needs: [lint, changes, model]
+    if: needs.changes.outputs.image == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -131,9 +186,39 @@ jobs:
           overwrite: true
           retention-days: 7
 
+  ui:
+    name: Build and smoke-test UI image
+    needs: [lint, changes]
+    if: needs.changes.outputs.ui == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6.0.2
+        with:
+          persist-credentials: false
+      - name: Build image
+        run: docker build --file Dockerfile.ui --tag credit-ui:ci .
+      - name: Run the page once without an API (it must render, not crash)
+        run: |
+          docker run --rm --network none credit-ui:ci python -c '
+          from streamlit.testing.v1 import AppTest
+          page = AppTest.from_file("credit_risk_ui.py", default_timeout=60).run()
+          assert not page.exception, page.exception
+          assert page.main.children, "the page rendered nothing"
+          print("page rendered", len(page.main.children), "top-level elements")
+          '
+      - name: Serve it as on the server (host network, base path /ui)
+        run: |
+          docker run --detach --name credit-ui --network host credit-ui:ci
+          trap 'docker logs credit-ui; docker rm -f credit-ui >/dev/null' EXIT
+          curl --fail --silent --show-error --retry 15 --retry-all-errors --retry-delay 1 \
+            --max-time 5 http://127.0.0.1:8501/ui/_stcore/health
+          curl --fail --silent --show-error --max-time 5 --output /dev/null http://127.0.0.1:8501/ui/
+
   eda:
     name: EDA notebook runs end to end
-    needs: lint
+    needs: [lint, changes]
+    if: needs.changes.outputs.eda == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -178,7 +263,8 @@ jobs:
 
   model:
     name: Evaluate the registered model
-    needs: lint
+    needs: [lint, changes]
+    if: needs.changes.outputs.image == 'true'  # runs whenever the image is built: it supplies the model
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     outputs:
@@ -251,7 +337,8 @@ jobs:
 
   ml-test:
     name: Training pipeline tests
-    needs: lint
+    needs: [lint, changes]
+    if: needs.changes.outputs.ml_tests == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -273,7 +360,11 @@ jobs:
   publish:
     name: Publish API image to GHCR
     needs: [test, container, ml-test, model]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    # Every needed job passed (skipped ones were not needed) and the image was built.
+    if: >-
+      always() && github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+      needs.container.result == 'success' &&
+      !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled')
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -293,3 +384,17 @@ jobs:
           docker push "$image"
           # shellcheck disable=SC2016  # the backticks are Markdown
           printf 'Published container image `%s`\n' "$image" >> "$GITHUB_STEP_SUMMARY"
+
+  # Pushes to main that change something the server runs (API, model, image, UI, monitoring,
+  # deploy/) are deployed once every needed check passed. The EDA notebook does not block it.
+  deploy:
+    name: Deploy
+    needs: [lint, changes, test, container, ui, model, ml-test]
+    if: >-
+      always() && github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+      needs.changes.outputs.deploy == 'true' && needs.lint.result == 'success' &&
+      !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled')
+    uses: ./.github/workflows/deploy.yml
+    with:
+      ref: ${{ github.sha }}
+    secrets: inherit
