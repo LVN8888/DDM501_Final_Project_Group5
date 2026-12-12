@@ -8,9 +8,8 @@ NUMERIC_FEATURES = (
     "duration",
     "monthly_credit_amount",
     "log_credit_amount",
-    "saving_unknown",
-    "checking_unknown",
 )
+INDICATORS = ("saving_unknown", "checking_unknown")
 CATEGORICAL_FEATURES = ("job", "housing", "saving_accounts", "checking_account", "purpose")
 INPUT_COLUMNS = ("credit_amount", "duration", *CATEGORICAL_FEATURES)
 

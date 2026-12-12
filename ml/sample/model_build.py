@@ -1,17 +1,18 @@
 """Build the notebook's model candidates and compare them on training folds."""
 
 import pandas as pd
+from imblearn.over_sampling import SMOTENC
+from imblearn.pipeline import Pipeline
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import make_scorer, precision_score
 from sklearn.model_selection import cross_validate
-from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import FunctionTransformer
 from xgboost import XGBClassifier
 
 from ml.sample.feature_engineering import add_features
-from ml.sample.preprocessing import build_preprocessor
-from ml.sample.split import SEED, validation_folds
+from ml.sample.preprocessing import SMOTE_CATEGORIES, build_encoder, build_preprocessor
+from ml.sample.split import SEED, SMOTE_NEIGHBORS, validation_folds
 
 SCORING = {
     "accuracy": "accuracy",
@@ -43,6 +44,11 @@ def build_models() -> dict[str, Pipeline]:
             [
                 ("features", FunctionTransformer(add_features)),
                 ("preprocessor", build_preprocessor()),
+                (
+                    "smotenc",
+                    SMOTENC(categorical_features=SMOTE_CATEGORIES, k_neighbors=SMOTE_NEIGHBORS, random_state=SEED),
+                ),
+                ("encoder", build_encoder()),
                 ("model", estimator),
             ]
         )
