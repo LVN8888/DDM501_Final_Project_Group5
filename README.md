@@ -79,6 +79,19 @@ CI then checks that the training code has not changed since the training commit 
 
 Repository secrets needed by CI: `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET`. Give CI an "Object Read" token; only the training machine needs write access. `requirements-ml.txt` pins exact versions because the model is pickled and must load with the versions it was trained with.
 
+## Credit Risk Assessment Sample
+
+The [sample notebook](eda/Credit_Risk_Assessment_Sample.ipynb) also runs as Python modules under [`ml/sample/`](ml/sample/). It uses `german_credit_data.csv` from the [Kaggle German Credit Risk dataset](https://www.kaggle.com/datasets/kabure/german-credit-data-with-risk).
+
+```powershell
+python -m pip install -r ml/sample/requirements.txt
+python -m ml.sample.run
+```
+
+KaggleHub downloads the CSV on the first run and caches it locally. To use an existing copy, run `python -m ml.sample.run --csv data/raw/german_credit_data.csv`.
+
+The workflow writes EDA, model comparisons, a threshold sweep, holdout metrics and plots, permutation importance, and a calibrated model bundle to `reports/sample/`. Use `--output` to choose a different folder or `--export-predictions` to save individual holdout scores. The bundle takes the normalized sample input columns listed in its `features` field and predicts the probability of bad credit. The sample's outputs go in `reports/`, outside the registered API model's `models/` directory.
+
 ## Serving: mock or trained model
 
 `MOCK_MODEL` selects what the API serves:
