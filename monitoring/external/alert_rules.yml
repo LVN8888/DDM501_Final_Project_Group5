@@ -1,0 +1,11 @@
+groups:
+  - name: credit-api-external
+    rules:
+      - alert: CreditServerUnreachable
+        # Keep the incident open if the exporter itself stops reporting the probe.
+        expr: |
+          (probe_success{job="credit-api-external"} == 0)
+          or on (job, instance) (up{job="credit-api-external"} == 0)
+        for: 1m
+        annotations:
+          summary: 'The external monitor could not verify {{ $labels.instance }} for one minute.'

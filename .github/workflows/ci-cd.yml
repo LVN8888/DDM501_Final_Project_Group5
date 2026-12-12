@@ -114,10 +114,21 @@ jobs:
             quay.io/prometheus/prometheus:v3.5.5 check config prometheus.yml
           docker run --rm --entrypoint /bin/promtool \
             --volume "$PWD/monitoring:/config:ro" --workdir /config \
-            quay.io/prometheus/prometheus:v3.5.5 test rules alert_rules.test.yml
+            quay.io/prometheus/prometheus:v3.5.5 test rules alert_rules.test.yml external/alert_rules.test.yml
           docker run --rm --entrypoint /bin/amtool \
             --volume "$PWD/monitoring:/config:ro" --workdir /config \
             quay.io/prometheus/alertmanager:v0.35.1 check-config alertmanager.yml
+          docker run --rm --entrypoint /bin/promtool \
+            --volume "$PWD/monitoring:/config:ro" --workdir /config \
+            quay.io/prometheus/prometheus:v3.5.5 check config --syntax-only external/prometheus.yml
+          docker run --rm --entrypoint /bin/amtool \
+            --volume "$PWD/monitoring:/config:ro" --workdir /config \
+            quay.io/prometheus/alertmanager:v0.35.1 check-config external/alertmanager.yml
+          docker run --rm --volume "$PWD/monitoring/external:/config:ro" \
+            quay.io/prometheus/blackbox-exporter:v0.30.0 --config.file=/config/blackbox.yml --config.check
+          CREDIT_API_TARGETS_FILE="$PWD/monitoring/external/targets.example.yml" \
+            ZALO_BOT_TOKEN=ci-test-token ZALO_CHAT_ID=ci-test-group \
+            docker compose -f monitoring/external/docker-compose.yml config --quiet
 
   container:
     name: Build and smoke-test API image
