@@ -192,7 +192,7 @@ Open the [Credit Risk API Monitoring dashboard](http://127.0.0.1:3000/d/credit-r
 
 Once the API is `UP`, stop FastAPI and watch `CreditAPIDown` move from `pending` to `firing` in Prometheus. The receiver terminal prints a JSON line with the alert name, instance, status, and summary. Restart FastAPI with `MOCK_MODEL=true` to see a `resolved` notification. To exercise `CreditModelNotReady`, start FastAPI with `MOCK_MODEL=false` while keeping Prometheus and Alertmanager running.
 
-`monitoring/alertmanager.yml` points to the local demo receiver. Set its webhook URL to the operations endpoint when deploying the monitoring stack.
+`monitoring/alertmanager.yml` sends events to the local receiver. To send API outage and recovery messages to a chat, [configure Zalo Bot on the receiver](deploy/README.md#send-alerts-through-zalo-bot).
 
 ### Model and approval monitoring
 

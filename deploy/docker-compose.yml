@@ -52,6 +52,9 @@ services:
     <<: *service
     build: ..
     command: ["python", "-m", "uvicorn", "monitoring.webhook:app", "--host", "127.0.0.1", "--port", "9095"]
+    environment:
+      ZALO_BOT_TOKEN: ${ZALO_BOT_TOKEN:-}
+      ZALO_CHAT_ID: ${ZALO_CHAT_ID:-}
     volumes:
       - ../monitoring:/srv/credit-api/monitoring:ro
 
