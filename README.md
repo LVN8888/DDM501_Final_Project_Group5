@@ -13,15 +13,25 @@ make ci                 # lint + tests + Prometheus/Alertmanager checks, as in C
 
 GitHub Actions runs on pull requests targeting `main`, pushes to `main`, and manually from the Actions tab. A new push to a pull request cancels its previous run.
 
-| Job | What it checks |
-|---|---|
-| Lint | `ruff check` (rules in `ruff.toml`); the other jobs start only when it passes |
-| API and monitoring checks | unit tests, `promtool` and `amtool` checks |
-| Training pipeline tests | `tests/test_ml.py`, `tests/test_registry.py` and `tests/test_serving.py` on Python 3.12 with `requirements-ml.txt`, on synthetic data |
-| Build and smoke-test API image | builds the container with the evaluated model, then calls `/health`, `/model/info` and `/predict` with the mock model and with the trained model |
-| EDA notebook runs end to end | executes `eda/eda_german_credit.ipynb` when present and warns if `eda/outputs` no longer match |
-| Evaluate the registered model | see [Model release](#model-release); does nothing until `models/manifest.json` exists |
-| Publish API image to GHCR | pushes to `main` only, after the API, container and model jobs pass |
+Each job runs only when the change needs it. The first job, "Find what changed", lists the files changed by the pull request (against `main`) or by the push (against the previous commit) and maps them with `.github/scripts/changed-areas.sh`. The run summary shows the decision. A job that is not needed is skipped, and GitHub counts a skipped job as passed. Manual runs, and changes to `ci-cd.yml` or `.github/scripts/`, run every job.
+
+| Job | What it checks | Runs when these change |
+|---|---|---|
+| Lint | `ruff check` (rules in `ruff.toml`); the other jobs start only when it passes | always |
+| API and monitoring checks | unit tests, `promtool` and `amtool` checks | `app/`, `requirements.txt`, `tests/test_api.py`, `monitoring/` |
+| Training pipeline tests | `tests/test_ml.py`, `tests/test_registry.py` and `tests/test_serving.py` on Python 3.12 with `requirements-ml.txt`, on synthetic data | the ML files (`ml/`, `requirements-ml.txt`, `models/manifest.json`, the ML tests) or the API files |
+| Evaluate the registered model | see [Model release](#model-release); does nothing until `models/manifest.json` exists | whenever the API image is built (it supplies the model) |
+| Build and smoke-test API image | builds the container with the evaluated model, then calls `/health`, `/model/info` and `/predict` with the mock model and with the trained model | the API or ML files, `Dockerfile`, `.dockerignore` |
+| Build and smoke-test UI image | builds `Dockerfile.ui`, renders the page once without an API (it must not raise), then serves it on the host network and checks `/ui/_stcore/health` | `credit_risk_ui.py`, `Dockerfile.ui`, `requirements-ui.txt`, `.streamlit/`, `.dockerignore`, the API files |
+| EDA notebook runs end to end | executes `eda/eda_german_credit.ipynb` when present and warns if `eda/outputs` no longer match | `eda/`, `requirements-dev.txt` |
+| Publish API image to GHCR | pushes to `main` only, after the needed checks pass | pushes to `main` that built the API image |
+| Deploy | `.github/workflows/deploy.yml` (see `deploy/README.md`) | pushes to `main` that change the API, ML, images, UI, `monitoring/` or `deploy/`, after the needed checks pass; the EDA job does not block it |
+
+A change to `README.md`, `docs/` or `experiments/` alone runs only Lint and deploys nothing. Simulate a change locally:
+
+```bash
+git diff --name-only origin/main...HEAD | bash .github/scripts/changed-areas.sh
+```
 
 After the checks pass on a push to `main`, the workflow publishes the tested image to `ghcr.io/lvn8888/ddm501_final_project_group5:sha-<commit-sha>`. It uses the repository's built-in `GITHUB_TOKEN`. A private package requires registry authentication to pull.
 

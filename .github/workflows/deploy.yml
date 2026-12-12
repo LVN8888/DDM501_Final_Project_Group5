@@ -1,12 +1,15 @@
 name: Deploy to the server
 
-# Deploys main after "Credit Risk API CI/CD" passes on a push to main.
-# Manual run (Actions tab): deploy any commit, e.g. an older one to roll back.
+# Called by "Credit Risk API CI/CD" (job "Deploy") on pushes to main that change something the
+# server runs, once the needed checks passed. Manual run (Actions tab): deploy any commit, e.g. an
+# older one to roll back.
 on:
-  workflow_run:
-    workflows: [Credit Risk API CI/CD]
-    types: [completed]
-    branches: [main]
+  workflow_call:
+    inputs:
+      ref:
+        description: Commit to deploy
+        type: string
+        required: true
   workflow_dispatch:
     inputs:
       ref:
@@ -17,23 +20,19 @@ on:
 permissions:
   contents: read
 
-# One deployment at a time; a queued one waits instead of cancelling a running one.
-concurrency:
-  group: deploy-production
-  cancel-in-progress: false
-
 defaults:
   run:
     shell: bash
 
 jobs:
   deploy:
-    name: Deploy
-    if: >-
-      github.event_name == 'workflow_dispatch' ||
-      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
+    name: Deploy to the server
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    # One deployment at a time; a queued one waits instead of cancelling a running one.
+    concurrency:
+      group: deploy-production
+      cancel-in-progress: false
     # Secrets and variables live in the "production" environment (Settings > Environments).
     environment:
       name: production
@@ -41,7 +40,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6.0.2
         with:
-          ref: ${{ github.event.workflow_run.head_sha || inputs.ref }}
+          ref: ${{ inputs.ref }}
           persist-credentials: false
 
       - name: Read the model manifest
