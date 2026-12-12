@@ -1,20 +1,27 @@
 # Single-server deployment
 
-One Linux VM with Docker runs the API and its monitoring stack with `docker compose`:
+One Linux VM with Docker runs the API, its monitoring stack and the training pipeline with `docker compose`:
 
 | Service | Listens on | Purpose |
 |---|---|---|
-| `caddy` | `:80`, `:443` (public) | HTTPS for `API_HOST` (API at `/`, UI at `/ui/`) and `GRAFANA_HOST`; plain HTTP to the API on the bare IP; never serves `/metrics` |
+| `caddy` | `:80`, `:443` (public) | HTTPS for `API_HOST` (API at `/`, UI at `/ui/`), `GRAFANA_HOST`, `AIRFLOW_HOST` and `MLFLOW_HOST`; plain HTTP to the API on the bare IP; never serves `/metrics` |
 | `api` | `127.0.0.1:8000` | FastAPI with the trained model baked into the image, or the mock with `MOCK_MODEL=true` in `shared/.env` |
 | `ui` | `127.0.0.1:8501` | Streamlit interface, available at `https://<API_HOST>/ui/` and connected to the local API |
 | `prometheus` | `127.0.0.1:9090` | scrapes the API every 15 s, evaluates `monitoring/alert_rules.yml` |
 | `alertmanager` | `127.0.0.1:9093` | routes alerts to the receiver |
 | `alert-receiver` | `127.0.0.1:9095` | `monitoring/webhook.py`, logs each notification and can send API down and recovery alerts via Zalo |
 | `grafana` | `127.0.0.1:3000` | provisioned data source and the Credit Risk API Monitoring dashboard |
+| `postgres` | `127.0.0.1:5432` | metadata for Airflow (database `airflow`) and MLflow (database `mlflow`); data in the `postgres-data` volume |
+| `mlflow` | `127.0.0.1:5000` | experiment tracking and model registry, at `https://<MLFLOW_HOST>` behind a Caddy login; artifacts in the `mlflow-artifacts` volume, or on R2 once `MLFLOW_ARTIFACTS_DESTINATION` is set |
+| `airflow-api-server` | `127.0.0.1:8080` | Airflow web UI and API, at `https://<AIRFLOW_HOST>` (user `admin`) |
+| `airflow-scheduler`, `airflow-dag-processor`, `airflow-triggerer` | none | Airflow 3 with the LocalExecutor; tasks run in the scheduler, limited to 1 CPU so the API keeps the other core |
+| `airflow-init` | none | one-shot: migrates the Airflow database and creates the admin user, then exits |
 
 Every service uses the host network, so the files in `monitoring/` work unchanged: they address the other services on `127.0.0.1`. Only ports 80 and 443 are reachable from outside. Allow them in the cloud firewall as well (on Oracle Cloud, the subnet's Security List or NSG).
 
-`API_HOST` and `GRAFANA_HOST` must be DNS names that point to the server. Without a domain, use [sslip.io](https://sslip.io), which resolves a name to the IP address written inside it: `grafana.140-245-112-169.sslip.io` resolves to `140.245.112.169`. Caddy obtains and renews the Let's Encrypt certificates itself.
+The Airflow image (`Dockerfile.airflow`) carries the DAGs (`pipeline/dags/`) and the training code (`ml/`). Training runs in a separate virtualenv, `/opt/ml-venv`, with the exact versions of `requirements-ml.txt`, because Airflow's own constraints pin other pandas and numpy versions. The `infra_check` DAG (trigger it in the Airflow UI) checks MLflow, that virtualenv and an MLflow run end to end.
+
+`API_HOST`, `GRAFANA_HOST`, `AIRFLOW_HOST` and `MLFLOW_HOST` must be DNS names that point to the server. Without a domain, use [sslip.io](https://sslip.io), which resolves a name to the IP address written inside it: `grafana.140-245-112-169.sslip.io` resolves to `140.245.112.169`. Caddy obtains and renews the Let's Encrypt certificates itself.
 
 ## Layout on the server
 
@@ -22,10 +29,35 @@ Every service uses the host network, so the files in `monitoring/` work unchange
 ~/credit-risk/
   releases/<commit>/   one directory per deployed commit (git archive); the newest 5 are kept
   current              symlink to the live release
-  shared/.env          GRAFANA_ADMIN_PASSWORD, API_HOST, GRAFANA_HOST, MOCK_MODEL (mode 600, never in git)
+  shared/.env          host names, passwords and keys from deploy/.env.example (mode 600, never in git)
 ```
 
-`deploy/remote-deploy.sh <release>` starts a release with `docker compose up -d --build`. It waits until the API health and model readiness checks pass and the UI responds at its internal health endpoint, then points `current` at the release. If a check fails within 60 seconds, it starts the previous release again and exits 1. Prometheus, Alertmanager and Grafana keep their data in named volumes, so the data survives every deployment.
+`deploy/remote-deploy.sh <release>` starts the serving stack of a release (everything except Postgres, MLflow and Airflow) with `docker compose up -d --build`. It waits until the API health and model readiness checks pass and the UI responds at its internal health endpoint, then points `current` at the release. If a check fails within 60 seconds, it starts the previous release again and exits 1. Only after the release is live does it start the training pipeline services and wait for MLflow and the Airflow API server; if they fail, the deployment prints a warning but stays live, because serving does not depend on them. Prometheus, Alertmanager, Grafana, Postgres and MLflow keep their data in named volumes, so the data survives every deployment.
+
+### Training pipeline secrets
+
+Generate them once on the server and append them to `~/credit-risk/shared/.env` (the values are never printed):
+
+```bash
+cd ~/credit-risk/shared
+mlflow_password=$(openssl rand -hex 16)
+mlflow_hash=$(docker run --rm caddy:2.11.9 caddy hash-password --plaintext "$mlflow_password")
+cat >> .env <<EOF
+AIRFLOW_HOST=airflow.<ip-with-dashes>.sslip.io
+MLFLOW_HOST=mlflow.<ip-with-dashes>.sslip.io
+POSTGRES_PASSWORD=$(openssl rand -hex 24)
+AIRFLOW_ADMIN_PASSWORD=$(openssl rand -hex 16)
+AIRFLOW_FERNET_KEY=$(openssl rand -base64 32 | tr '+/' '-_')
+AIRFLOW_API_SECRET_KEY=$(openssl rand -hex 32)
+AIRFLOW_JWT_SECRET=$(openssl rand -hex 32)
+MLFLOW_BASIC_AUTH_USER=mlflow
+MLFLOW_BASIC_AUTH_PASSWORD=$mlflow_password
+MLFLOW_BASIC_AUTH_HASH='$mlflow_hash'
+EOF
+chmod 600 .env
+```
+
+Read a password back with, for example, `grep ^AIRFLOW_ADMIN_PASSWORD ~/credit-risk/shared/.env`. `POSTGRES_PASSWORD` only takes effect when the `postgres-data` volume is first created; changing it later needs `ALTER ROLE credit PASSWORD ...` in Postgres as well.
 
 ## Continuous deployment (GitHub Actions)
 
@@ -95,6 +127,11 @@ ssh -i <key> -N -L 9090:127.0.0.1:9090 -L 9093:127.0.0.1:9093 ubuntu@<server>
 ```
 
 Then open http://127.0.0.1:9090/targets and http://127.0.0.1:9093.
+
+## Open Airflow and MLflow
+
+- Airflow: `https://<AIRFLOW_HOST>`, user `admin`, password `AIRFLOW_ADMIN_PASSWORD` from `shared/.env`.
+- MLflow: `https://<MLFLOW_HOST>`, user and password `MLFLOW_BASIC_AUTH_USER` / `MLFLOW_BASIC_AUTH_PASSWORD` from `shared/.env` (checked by Caddy). Python clients outside the server set `MLFLOW_TRACKING_URI=https://<MLFLOW_HOST>`, `MLFLOW_TRACKING_USERNAME` and `MLFLOW_TRACKING_PASSWORD`.
 
 ## Check the alerting path
 
@@ -170,5 +207,5 @@ The external monitor then handles Zalo outage and recovery messages, and the API
 ## Operations
 
 - Logs: `dc logs -f <service>` (alias above). Each container keeps at most 3 x 10 MB.
-- Data: Prometheus keeps 15 days. `dc down -v` deletes all volumes, including the Grafana and Prometheus data.
+- Data: Prometheus keeps 15 days. `dc down -v` deletes all volumes, including the Grafana, Prometheus, Postgres (Airflow and MLflow history) and MLflow artifact data.
 - Containers restart automatically, also after a reboot (`restart: unless-stopped`).

@@ -23,9 +23,10 @@ Each job runs only when the change needs it. The first job, "Find what changed",
 | Evaluate the registered model | see [Model release](#model-release); does nothing until `models/manifest.json` exists | whenever the API image is built (it supplies the model) |
 | Build and smoke-test API image | builds the container with the evaluated model, then calls `/health`, `/model/info` and `/predict` with the mock model and with the trained model | the API or ML files, `Dockerfile`, `.dockerignore` |
 | Build and smoke-test UI image | builds `Dockerfile.ui`, renders the page once without an API (it must not raise), then serves it on the host network and checks `/ui/_stcore/health` | `credit_risk_ui.py`, `Dockerfile.ui`, `requirements-ui.txt`, `.streamlit/`, `.dockerignore`, the API files |
+| Training pipeline stack (Airflow, MLflow, Postgres) | starts Postgres, MLflow and Airflow from `deploy/docker-compose.yml` as on the server, checks that no DAG fails to import, runs the `infra_check` DAG through the scheduler, and validates `deploy/Caddyfile` | `pipeline/`, `Dockerfile.airflow`, `requirements-pipeline.txt`, `deploy/docker-compose.yml`, `deploy/Caddyfile`, `deploy/mlflow/`, `deploy/postgres/`, `.dockerignore`, the ML files |
 | EDA notebook runs end to end | executes `eda/eda_german_credit.ipynb` when present and warns if `eda/outputs` no longer match | `eda/`, `requirements-dev.txt` |
 | Publish API image to GHCR | pushes to `main` only, after the needed checks pass | pushes to `main` that built the API image |
-| Deploy | `.github/workflows/deploy.yml` (see `deploy/README.md`) | pushes to `main` that change the API, ML, images, UI, `monitoring/` or `deploy/`, after the needed checks pass; the EDA job does not block it |
+| Deploy | `.github/workflows/deploy.yml` (see `deploy/README.md`) | pushes to `main` that change the API, ML, images, UI, `monitoring/`, `deploy/` or the training pipeline, after the needed checks pass; the EDA job does not block it |
 
 A change to `README.md`, `docs/` or `experiments/` alone runs only Lint and deploys nothing. Simulate a change locally:
 

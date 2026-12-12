@@ -1,0 +1,25 @@
+# Airflow for the training pipeline (deploy/docker-compose.yml: airflow-*).
+#
+# Airflow's own packages (pandas, numpy, ...) follow Airflow's constraint file, which differs from
+# the exact pins the model needs (requirements-ml.txt; models are pickled and ml.registry check
+# compares versions). Training therefore runs in a separate virtualenv, /opt/ml-venv, built from
+# requirements-ml.txt on the same Python 3.12; DAG tasks call it with ExternalPythonOperator.
+FROM apache/airflow:3.4.1-python3.12
+
+USER root
+RUN mkdir /opt/ml-venv && chown airflow:0 /opt/ml-venv
+USER airflow
+
+COPY requirements-ml.txt requirements-pipeline.txt /tmp/requirements/
+# PIP_USER=false: the base image installs into the user site by default, which a venv refuses.
+RUN python -m venv /opt/ml-venv \
+    && PIP_USER=false /opt/ml-venv/bin/pip install --no-cache-dir \
+       -r /tmp/requirements/requirements-ml.txt -r /tmp/requirements/requirements-pipeline.txt
+
+COPY --chown=airflow:0 requirements-ml.txt /opt/airflow/requirements-ml.txt
+COPY --chown=airflow:0 ml/ /opt/airflow/ml/
+COPY --chown=airflow:0 pipeline/ /opt/airflow/pipeline/
+
+ENV AIRFLOW__CORE__DAGS_FOLDER=/opt/airflow/pipeline/dags \
+    PYTHONPATH=/opt/airflow \
+    ML_PYTHON=/opt/ml-venv/bin/python

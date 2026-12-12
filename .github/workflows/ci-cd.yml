@@ -32,6 +32,7 @@ jobs:
       image: ${{ steps.areas.outputs.image }}
       ui: ${{ steps.areas.outputs.ui }}
       eda: ${{ steps.areas.outputs.eda }}
+      pipeline: ${{ steps.areas.outputs.pipeline }}
       deploy: ${{ steps.areas.outputs.deploy }}
     steps:
       - uses: actions/checkout@v6.0.2
@@ -226,6 +227,95 @@ jobs:
             --max-time 5 http://127.0.0.1:8501/ui/_stcore/health
           curl --fail --silent --show-error --max-time 5 --output /dev/null http://127.0.0.1:8501/ui/
 
+  # Starts Postgres, MLflow and Airflow from deploy/docker-compose.yml exactly as on the server
+  # (host network, throwaway secrets), runs the infra_check DAG through the real scheduler and
+  # validates the Caddyfile with the new hosts.
+  pipeline:
+    name: Training pipeline stack (Airflow, MLflow, Postgres)
+    needs: [lint, changes]
+    if: needs.changes.outputs.pipeline == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      COMPOSE: docker compose --project-name ci --file deploy/docker-compose.yml --env-file ${{ github.workspace }}/../ci.env
+      PIPELINE: postgres mlflow airflow-init airflow-api-server airflow-scheduler airflow-dag-processor airflow-triggerer
+    steps:
+      - uses: actions/checkout@v6.0.2
+        with:
+          persist-credentials: false
+      - name: Write throwaway secrets (never used outside this job)
+        run: |
+          hash="$(docker run --rm caddy:2.11.9 caddy hash-password --plaintext ci-password)"
+          {
+            echo "GRAFANA_ADMIN_PASSWORD=$(openssl rand -hex 16)"
+            echo "API_HOST=api.ci.localhost"
+            echo "GRAFANA_HOST=grafana.ci.localhost"
+            echo "AIRFLOW_HOST=airflow.ci.localhost"
+            echo "MLFLOW_HOST=mlflow.ci.localhost"
+            echo "POSTGRES_PASSWORD=$(openssl rand -hex 24)"
+            echo "AIRFLOW_ADMIN_PASSWORD=$(openssl rand -hex 16)"
+            echo "AIRFLOW_FERNET_KEY=$(openssl rand -base64 32 | tr '+/' '-_')"
+            echo "AIRFLOW_API_SECRET_KEY=$(openssl rand -hex 32)"
+            echo "AIRFLOW_JWT_SECRET=$(openssl rand -hex 32)"
+            echo "MLFLOW_BASIC_AUTH_USER=mlflow"
+            echo "MLFLOW_BASIC_AUTH_HASH='$hash'"
+          } > "$GITHUB_WORKSPACE/../ci.env"
+      - name: Validate the Caddyfile with these hosts
+        run: |
+          set -a; . "$GITHUB_WORKSPACE/../ci.env"; set +a
+          docker run --rm -e API_HOST -e GRAFANA_HOST -e AIRFLOW_HOST -e MLFLOW_HOST \
+            -e MLFLOW_BASIC_AUTH_USER -e MLFLOW_BASIC_AUTH_HASH \
+            -v "$PWD/deploy/Caddyfile:/etc/caddy/Caddyfile:ro" caddy:2.11.9 \
+            caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+      - name: Build and start the pipeline services
+        run: |
+          # shellcheck disable=SC2086  # word splitting of the service list is intended
+          $COMPOSE up --detach --build $PIPELINE
+      - name: Wait for MLflow and the Airflow API server
+        run: |
+          for _ in $(seq 1 60); do
+            if curl -fsS --max-time 3 http://127.0.0.1:5000/health >/dev/null 2>&1 &&
+              curl -fsS --max-time 3 http://127.0.0.1:8080/api/v2/monitor/health >/dev/null 2>&1; then
+              curl -fsS http://127.0.0.1:8080/api/v2/monitor/health; echo
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "::error::MLflow or the Airflow API server did not become healthy"
+          exit 1
+      - name: No DAG import errors
+        run: |
+          errors="$($COMPOSE exec -T airflow-scheduler airflow dags list-import-errors --output plain)"
+          echo "$errors"
+          if grep -q '\.py' <<< "$errors"; then echo "::error::DAG import errors"; exit 1; fi
+      - name: Run infra_check through the scheduler
+        run: |
+          for _ in $(seq 1 30); do
+            $COMPOSE exec -T airflow-scheduler airflow dags list --output plain | grep -q infra_check && break
+            sleep 5
+          done
+          $COMPOSE exec -T airflow-scheduler airflow dags trigger infra_check --run-id ci-check
+          for _ in $(seq 1 60); do
+            state="$($COMPOSE exec -T airflow-scheduler airflow dags state infra_check ci-check | tail -n 1)"
+            echo "infra_check: $state"
+            case "$state" in
+              success) exit 0 ;;
+              failed) exit 1 ;;
+            esac
+            sleep 5
+          done
+          echo "::error::infra_check did not finish in time"
+          exit 1
+      - name: Logs
+        if: always()
+        run: |
+          # shellcheck disable=SC2086
+          $COMPOSE ps --all $PIPELINE || true
+          $COMPOSE exec -T airflow-scheduler bash -c \
+            'find /opt/airflow/logs -path "*infra_check*" -name "*.log" -exec tail -n 40 {} +' || true
+          # shellcheck disable=SC2086
+          $COMPOSE logs --tail 80 $PIPELINE || true
+
   eda:
     name: EDA notebook runs end to end
     needs: [lint, changes]
@@ -400,7 +490,7 @@ jobs:
   # deploy/) are deployed once every needed check passed. The EDA notebook does not block it.
   deploy:
     name: Deploy
-    needs: [lint, changes, test, container, ui, model, ml-test]
+    needs: [lint, changes, test, container, ui, pipeline, model, ml-test]
     if: >-
       always() && github.event_name == 'push' && github.ref == 'refs/heads/main' &&
       needs.changes.outputs.deploy == 'true' && needs.lint.result == 'success' &&
