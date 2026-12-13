@@ -220,6 +220,14 @@ class ApiTests(unittest.TestCase):
             {"code": "INCOMPLETE_APPLICATION", "errors": ["age: must be at least 18"], "rule_set_version": "RB-1.1"},
         )
 
+    def test_non_finite_or_huge_policy_numbers_are_returned_not_crashed(self):
+        app.dependency_overrides[get_prediction_service] = provide(PredictionService(MockModel()))
+        for features in ({"age": float("nan")}, {"installment_commitment": 10**400}):
+            with self.subTest(features=features):
+                status, body = asyncio.run(request("POST", "/predict", {"features": features}))
+                self.assertEqual(status, 422)
+                self.assertEqual(body["detail"]["code"], "INCOMPLETE_APPLICATION")
+
     def test_wrong_types_in_mock_mode_are_scored(self):
         app.dependency_overrides[get_prediction_service] = lambda: PredictionService(MockModel())
         status, body = asyncio.run(request("POST", "/predict", {"features": {"age": True, "duration": "long"}}))

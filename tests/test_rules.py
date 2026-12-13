@@ -77,6 +77,20 @@ class RuleSetTests(unittest.TestCase):
             with self.assertRaises(ValidationError):
                 load_rule_set(write_rule_set(tmp, version=None))
 
+    def test_rule_files_with_typos_or_loose_types_are_refused(self):
+        levels = json.loads(RULE_SET_FILE.read_text(encoding="utf-8"))["field_levels"]
+        bad = {
+            "rule level not in its field": {"negative_balance_levels": ["< 0DM"]},
+            "misspelled field": {"field_levels": {**{k: v for k, v in levels.items() if k != "checking_status"},
+                                                  "checking_statuss": levels["checking_status"]}},
+            "boolean as a number": {"min_age": True},
+            "string as a number": {"max_auto_amount": "10000"},
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            for name, change in bad.items():
+                with self.subTest(name), self.assertRaises(ValidationError):
+                    load_rule_set(write_rule_set(tmp, **change))
+
     def test_rule_set_path_env_overrides(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = write_rule_set(tmp, version="RB-test")
@@ -131,6 +145,27 @@ class RuleTests(unittest.TestCase):
         self.assertIn(R2, outcome.not_evaluated)
         self.assertIn(R3, outcome.not_evaluated)
         self.assertEqual(check_application({"age": True, "installment_commitment": "two"}, RULES), [])
+
+    def test_huge_integers_do_not_crash(self):
+        huge = 10**400
+        self.assertEqual(
+            check_application({"installment_commitment": huge}, RULES),
+            ["installment_commitment: must be a whole number from 1 to 4"],
+        )
+        self.assertEqual(evaluate_rules({**BASE, "installment_commitment": huge, "credit_amount": huge}, RULES).hits,
+                         [R2])
+
+    def test_non_finite_numbers_are_refused_or_not_evaluated(self):
+        for value in (float("nan"), float("inf"), float("-inf")):
+            with self.subTest(value=value):
+                self.assertEqual(check_application({"age": value}, RULES), ["age: must be a finite number"])
+                self.assertEqual(
+                    check_application({"installment_commitment": value}, RULES),
+                    ["installment_commitment: must be a whole number from 1 to 4"],
+                )
+                outcome = evaluate_rules({**BASE, "age": value, "duration": value, "checking_status": "< 0 DM"}, RULES)
+                self.assertEqual(outcome.hits, [])
+                self.assertEqual(outcome.not_evaluated, [R1, R3, "YOUNG_APPLICANT_REVIEW"])
 
     def test_check_application(self):
         self.assertEqual(check_application({"age": 17}, RULES), ["age: must be at least 18"])
