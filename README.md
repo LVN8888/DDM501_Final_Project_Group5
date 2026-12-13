@@ -92,8 +92,23 @@ Repository secrets needed by CI: `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET
 
 | `MOCK_MODEL` | `/predict` returns | Needs |
 |---|---|---|
-| `true` | always P(bad) = 0.25, version `mock` | nothing; no ML packages |
-| `false` (default) | P(bad) from the trained pipeline, version from `metadata.json` | `model.joblib` and `metadata.json` in `MODEL_DIR` (default `models/`) |
+| `true` | always P(bad) = 0.25, version `mock`, plus the policy decision, reason codes and rule set version | nothing; no ML packages |
+| `false` (default) | P(bad) from the trained pipeline, version from `metadata.json`, plus the policy decision, reason codes and rule set version | `model.joblib` and `metadata.json` in `MODEL_DIR` (default `models/`) |
+
+`/predict` also applies the credit rule set (RB-1.1) and returns `decision`, `reason_codes`,
+`rules_not_evaluated` and `rule_set_version`. The order is: an incomplete application (missing or
+invalid model fields, an unknown policy level, `installment_commitment` outside 1–4, age under 18)
+answers 422 with `detail.code = "INCOMPLETE_APPLICATION"`; a negative balance with a term over 24
+months (`NEGATIVE_BALANCE_LONG_TERM`) is rejected; a probability below the model's threshold
+(`metadata.json` `decision.threshold`, 0.5 for the mock) is approved; otherwise reason codes
+(`HIGH_LOAN_AMOUNT`, `LONG_TERM_LOAN`, `HIGH_INSTALMENT_NO_BUFFER`, `UNSTABLE_INCOME`,
+`NO_LIQUIDITY`) or an applicant under 25 (`YOUNG_APPLICANT_REVIEW`, a review trigger, not an adverse
+reason) send the application to a credit officer (`refer`), and the rest is rejected. The parameters
+live in `app/rules/rule_set.json` (`RULE_SET_PATH` points to another file); changing them needs no
+retraining. The rules read their own policy fields, sent beside the model inputs: `checking_status`,
+`savings_status`, `employment`, `installment_commitment`, `age`, `duration` and `credit_amount`
+(with the Kaggle model the first five are extra fields the model ignores). A rule whose fields are
+missing or not usable does not fire and is listed in `rules_not_evaluated`.
 
 The notebook model requires `credit_amount`, `duration`, `job`, `housing`, `saving_accounts`,
 `checking_account` and `purpose`. Use positive numbers for amount and duration, job codes 0–3 and
@@ -124,8 +139,8 @@ python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
 Open [Swagger UI](http://127.0.0.1:8000/docs) and expand `POST /predict`. Click **Try it out**, select the
-**Mock model** example, and click **Execute**. The response includes a probability of `0.25` and
-`model_version: "mock"`. When serving the trained model, choose the **Trained model** example to fill all
+**Mock model** example, and click **Execute**. The response includes a probability of `0.25`,
+`model_version: "mock"` and `decision: "approve"`. When serving the trained model, choose the **Trained model** example to fill all
 required fields. The [OpenAPI specification](http://127.0.0.1:8000/openapi.json) is available as JSON.
 
 ## Credit risk interface

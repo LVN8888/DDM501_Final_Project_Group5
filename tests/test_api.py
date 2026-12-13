@@ -9,8 +9,21 @@ from unittest.mock import patch
 from prometheus_client.parser import text_string_to_metric_families
 
 from app.main import app, get_prediction_service
-from app.schemas import ModelInfo, PredictionResponse
-from app.service import MockModel, PredictionService, UnconfiguredModel, create_model
+from app.schemas import ModelInfo
+from app.service import MockModel, ModelScore, PredictionService, UnconfiguredModel, create_model
+
+ALL_NOT_EVALUATED = [
+    "NEGATIVE_BALANCE_LONG_TERM", "HIGH_LOAN_AMOUNT", "LONG_TERM_LOAN", "HIGH_INSTALMENT_NO_BUFFER",
+    "UNSTABLE_INCOME", "NO_LIQUIDITY", "YOUNG_APPLICANT_REVIEW",
+]
+
+
+def policy_body(model_version, rules_not_evaluated, probability=0.25, decision="approve", reason_codes=()):
+    return {
+        "probability": probability, "model_version": model_version, "decision": decision,
+        "reason_codes": list(reason_codes), "rules_not_evaluated": rules_not_evaluated,
+        "rule_set_version": "RB-1.1",
+    }
 
 
 async def request(method: str, path: str, payload: dict | None = None):
@@ -47,11 +60,16 @@ async def request(method: str, path: str, payload: dict | None = None):
 
 
 class FakeModel:
+    threshold = 0.5
+
+    def __init__(self, probability=0.25):
+        self.probability = probability
+
     def get_info(self):
         return ModelInfo(ready=True, name="test-model", version="test")
 
     def predict(self, features):
-        return PredictionResponse(probability=0.25, model_version="test")
+        return ModelScore(self.probability, "test")
 
 
 class ApiTests(unittest.TestCase):
@@ -126,7 +144,8 @@ class ApiTests(unittest.TestCase):
                 asyncio.run(request("POST", "/predict", {"features": {"duration": True}}))
                 for _ in range(19):
                     result = asyncio.run(request("POST", "/predict", {"features": {"duration": 30}}))
-                    self.assertEqual(result, (200, {"probability": 0.25, "model_version": "mock"}))
+                    expected = policy_body("mock", [c for c in ALL_NOT_EVALUATED if c != "LONG_TERM_LOAN"])
+                    self.assertEqual(result, (200, expected))
                 self.assertNotIn(drift, self.scrape_metrics())
 
                 asyncio.run(request("POST", "/predict", {"features": {"duration": 30}}))
@@ -157,7 +176,38 @@ class ApiTests(unittest.TestCase):
         app.dependency_overrides[get_prediction_service] = lambda: PredictionService(FakeModel())
         status, body = asyncio.run(request("POST", "/predict", {"features": {"example": 1}}))
         self.assertEqual(status, 200)
-        self.assertEqual(body, {"probability": 0.25, "model_version": "test"})
+        self.assertEqual(body, policy_body("test", ALL_NOT_EVALUATED))
+
+    def test_decision_branches(self):
+        cases = [
+            ({"checking_status": "< 0 DM", "duration": 30}, 0.1, "reject", ["NEGATIVE_BALANCE_LONG_TERM"]),
+            ({"employment": "<1", "age": 35}, 0.7, "refer", ["UNSTABLE_INCOME"]),
+            ({"age": 22}, 0.7, "refer", ["YOUNG_APPLICANT_REVIEW"]),
+            ({"age": 40}, 0.7, "reject", []),
+            ({"employment": "<1"}, 0.1, "approve", ["UNSTABLE_INCOME"]),
+        ]
+        for features, probability, decision, codes in cases:
+            with self.subTest(features=features, probability=probability):
+                service = PredictionService(FakeModel(probability))
+                app.dependency_overrides[get_prediction_service] = lambda service=service: service
+                status, body = asyncio.run(request("POST", "/predict", {"features": features}))
+                self.assertEqual(status, 200)
+                self.assertEqual((body["decision"], body["reason_codes"]), (decision, codes))
+
+    def test_r0_returns_the_application(self):
+        app.dependency_overrides[get_prediction_service] = lambda: PredictionService(FakeModel())
+        status, body = asyncio.run(request("POST", "/predict", {"features": {"age": 17}}))
+        self.assertEqual(status, 422)
+        self.assertEqual(
+            body["detail"],
+            {"code": "INCOMPLETE_APPLICATION", "errors": ["age: must be at least 18"], "rule_set_version": "RB-1.1"},
+        )
+
+    def test_wrong_types_in_mock_mode_are_scored(self):
+        app.dependency_overrides[get_prediction_service] = lambda: PredictionService(MockModel())
+        status, body = asyncio.run(request("POST", "/predict", {"features": {"age": True, "duration": "long"}}))
+        self.assertEqual(status, 200)
+        self.assertEqual(body["decision"], "approve")
 
     def test_mock_model_is_identified_in_info_and_prediction(self):
         app.dependency_overrides[get_prediction_service] = lambda: PredictionService(MockModel())
@@ -166,7 +216,7 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(info, {"ready": True, "name": "mock-model", "version": "mock"})
         status, body = asyncio.run(request("POST", "/predict", {"features": {"credit_amount": 2500}}))
         self.assertEqual(status, 200)
-        self.assertEqual(body, {"probability": 0.25, "model_version": "mock"})
+        self.assertEqual(body, policy_body("mock", [c for c in ALL_NOT_EVALUATED if c != "HIGH_LOAN_AMOUNT"]))
 
     def test_mock_model_is_enabled_by_environment(self):
         with patch.dict(os.environ, {"MOCK_MODEL": "true"}):
