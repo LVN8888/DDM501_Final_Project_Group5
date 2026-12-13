@@ -173,7 +173,8 @@ jobs:
             --max-time 5 http://127.0.0.1:8001/model/info \
             | jq -e --arg v "$version" '.ready and .version == $v'
           applicant='{"features": {"checking_status": ">= 200 DM / salary", "duration": 12,
-            "credit_history": "all paid back at this bank", "purpose": "radio/television",
+            "credit_history": "all paid back at this bank", "purpose": "business",
+            "job": "2", "saving_accounts": "little", "checking_account": "unknown",
             "credit_amount": 1500, "savings_status": "500-1000 DM", "employment": ">=7",
             "installment_commitment": 2, "other_parties": "none", "property_magnitude": "real estate",
             "age": 45, "other_payment_plans": "none", "housing": "own"}}'

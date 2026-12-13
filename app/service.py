@@ -75,7 +75,9 @@ class TrainedModel:
         self.metadata = json.loads((model_dir / METADATA_FILE).read_text(encoding="utf-8"))
         self.version: str = self.metadata["model_version"]
         self.input_columns: list[str] = self.metadata["features"]["input_columns"]
-        self.levels = {col: CATEGORIES[col] for col in self.input_columns if col in CATEGORIES}
+        self.levels = self.metadata["features"].get(
+            "categories", {col: CATEGORIES[col] for col in self.input_columns if col in CATEGORIES}
+        )
         self.pipeline = joblib.load(model_dir / MODEL_FILE)
 
     def get_info(self) -> ModelInfo:
@@ -90,6 +92,8 @@ class TrainedModel:
             if value is None:
                 errors.append(f"{col}: required")
             elif col in self.levels:
+                if col == "job" and type(value) is int:
+                    value = str(value)
                 if value not in self.levels[col]:
                     errors.append(f"{col}: {value!r} is not one of {self.levels[col]}")
             elif isinstance(value, bool) or not isinstance(value, (int, float)) or not isfinite(value) or value <= 0:

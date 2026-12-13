@@ -6,7 +6,7 @@ from sklearn.calibration import CalibratedClassifierCV
 from sklearn.model_selection import cross_val_predict
 from sklearn.pipeline import Pipeline
 
-from ml.sample.split import validation_folds
+from ml.split import validation_folds
 
 
 def calibrate_model(

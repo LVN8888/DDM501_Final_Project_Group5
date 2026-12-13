@@ -8,7 +8,7 @@ import requests
 import streamlit as st
 from pydantic import ValidationError
 
-from app.schemas import TRAINED_MODEL_FEATURES_EXAMPLE, ModelInfo, PredictionResponse
+from app.schemas import OPENML_FEATURES_EXAMPLE, TRAINED_MODEL_FEATURES_EXAMPLE, ModelInfo, PredictionResponse
 
 DEFAULT_API_URL = os.environ.get("CREDIT_API_URL", "http://127.0.0.1:8000").strip().rstrip("/")
 
@@ -66,23 +66,105 @@ OPTIONS = {
 }
 
 
+def notebook_fields() -> dict[str, str]:
+    accounts = {"unknown": "Chưa rõ", "little": "Ít", "moderate": "Trung bình", "rich": "Nhiều"}
+    purposes = {
+        "radio/TV": "Radio hoặc TV",
+        "car": "Mua ô tô",
+        "vacation/others": "Du lịch hoặc mục đích khác",
+        **{key: OPTIONS["purpose"][key] for key in (
+            "business", "domestic appliances", "education", "furniture/equipment", "repairs"
+        )},
+    }
+
+    def choose(key, label, labels):
+        values = list(labels)
+        return st.selectbox(
+            label, values, index=values.index(TRAINED_MODEL_FEATURES_EXAMPLE[key]),
+            format_func=labels.__getitem__, key=f"notebook_{key}",
+        )
+
+    fields = {"purpose": choose("purpose", "Mục đích vay", purposes)}
+    left, right = st.columns(2)
+    with left:
+        fields["job"] = choose("job", "Nhóm nghề nghiệp", {
+            "0": "Không có việc làm hoặc lao động phổ thông không cư trú",
+            "1": "Lao động phổ thông có cư trú",
+            "2": "Lao động có kỹ năng",
+            "3": "Chuyên gia hoặc quản lý",
+        })
+        fields["checking_account"] = choose("checking_account", "Tài khoản thanh toán", accounts)
+    with right:
+        fields["housing"] = choose("housing", "Tình trạng nhà ở", {
+            "own": "Sở hữu nhà", "rent": "Thuê nhà", "free": "Ở miễn phí",
+        })
+        fields["saving_accounts"] = choose(
+            "saving_accounts", "Tài khoản tiết kiệm", {**accounts, "quite rich": "Khá nhiều"}
+        )
+    return fields
+
+
+def openml_fields() -> dict[str, Any]:
+    features = {}
+    purpose_col, installment_col = st.columns(2)
+    with purpose_col:
+        features["purpose"] = select_feature("purpose", "Mục đích vay")
+    with installment_col:
+        features["installment_commitment"] = st.selectbox(
+            "Nhóm tỷ lệ trả góp",
+            options=[1, 2, 3, 4],
+            index=1,
+            format_func=lambda value: f"Nhóm {value}",
+            key="installment_commitment",
+            help="Mã nhóm tỷ lệ trả góp trong bộ dữ liệu German Credit.",
+        )
+
+    st.divider()
+    st.markdown("**Người vay**")
+    age_col, employment_col = st.columns(2)
+    with age_col:
+        features["age"] = number_feature("age", "Tuổi")
+    with employment_col:
+        features["employment"] = select_feature("employment", "Thời gian làm việc")
+    housing_col, property_col = st.columns(2)
+    with housing_col:
+        features["housing"] = select_feature("housing", "Tình trạng nhà ở")
+    with property_col:
+        features["property_magnitude"] = select_feature("property_magnitude", "Tài sản sở hữu")
+
+    st.divider()
+    st.markdown("**Tài chính và tín dụng**")
+    checking_col, savings_col = st.columns(2)
+    with checking_col:
+        features["checking_status"] = select_feature("checking_status", "Tài khoản thanh toán")
+    with savings_col:
+        features["savings_status"] = select_feature("savings_status", "Tài khoản tiết kiệm")
+    history_col, payment_col = st.columns(2)
+    with history_col:
+        features["credit_history"] = select_feature("credit_history", "Lịch sử tín dụng")
+    with payment_col:
+        features["other_payment_plans"] = select_feature("other_payment_plans", "Kế hoạch thanh toán khác")
+    features["other_parties"] = select_feature("other_parties", "Bên đồng vay hoặc bảo lãnh")
+    return features
+
+
 def select_feature(key: str, label: str) -> str:
     labels = OPTIONS[key]
     values = list(labels)
     return st.selectbox(
         label,
         values,
-        index=values.index(TRAINED_MODEL_FEATURES_EXAMPLE[key]),
+        index=values.index(OPENML_FEATURES_EXAMPLE[key]),
         format_func=labels.__getitem__,
         key=key,
     )
 
 
 def number_feature(key: str, label: str, step: int = 1) -> int:
-    return st.number_input(label, min_value=1, value=TRAINED_MODEL_FEATURES_EXAMPLE[key], step=step, key=key)
+    return st.number_input(label, min_value=1, value=OPENML_FEATURES_EXAMPLE[key], step=step, key=key)
 
 
-def show_api_status(api_url: str) -> None:
+def show_api_status(api_url: str) -> str | None:
     with st.sidebar:
         st.subheader("Kết nối")
         st.button("Kiểm tra kết nối", icon=":material/refresh:", width="stretch")
@@ -123,6 +205,7 @@ def show_api_status(api_url: str) -> None:
             st.text(model.name or "Mô hình tín dụng")
             if model.version:
                 st.text(model.version)
+        return model.name
 
 
 def predict(features: dict[str, Any], api_url: str) -> None:
@@ -206,7 +289,7 @@ def main() -> None:
             .strip()
             .rstrip("/")
         )
-    show_api_status(api_url)
+    model_name = show_api_status(api_url)
 
     st.markdown(":material/account_balance: **CREDIT RISK**  ·  Hệ thống thẩm định tín dụng", anchors=False)
     st.divider()
@@ -241,45 +324,10 @@ def main() -> None:
                     features["credit_amount"] = number_feature("credit_amount", "Số tiền vay (DM)", step=100)
             with duration_col:
                 features["duration"] = number_feature("duration", "Thời hạn vay (tháng)")
-            purpose_col, installment_col = st.columns(2)
-            with purpose_col:
-                features["purpose"] = select_feature("purpose", "Mục đích vay")
-            with installment_col:
-                features["installment_commitment"] = st.selectbox(
-                    "Nhóm tỷ lệ trả góp",
-                    options=[1, 2, 3, 4],
-                    index=1,
-                    format_func=lambda value: f"Nhóm {value}",
-                    key="installment_commitment",
-                    help="Mã nhóm tỷ lệ trả góp trong bộ dữ liệu German Credit.",
-                )
-
-            st.divider()
-            st.markdown("**Người vay**")
-            age_col, employment_col = st.columns(2)
-            with age_col:
-                features["age"] = number_feature("age", "Tuổi")
-            with employment_col:
-                features["employment"] = select_feature("employment", "Thời gian làm việc")
-            housing_col, property_col = st.columns(2)
-            with housing_col:
-                features["housing"] = select_feature("housing", "Tình trạng nhà ở")
-            with property_col:
-                features["property_magnitude"] = select_feature("property_magnitude", "Tài sản sở hữu")
-
-            st.divider()
-            st.markdown("**Tài chính và tín dụng**")
-            checking_col, savings_col = st.columns(2)
-            with checking_col:
-                features["checking_status"] = select_feature("checking_status", "Tài khoản thanh toán")
-            with savings_col:
-                features["savings_status"] = select_feature("savings_status", "Tài khoản tiết kiệm")
-            history_col, payment_col = st.columns(2)
-            with history_col:
-                features["credit_history"] = select_feature("credit_history", "Lịch sử tín dụng")
-            with payment_col:
-                features["other_payment_plans"] = select_feature("other_payment_plans", "Kế hoạch thanh toán khác")
-            features["other_parties"] = select_feature("other_parties", "Bên đồng vay hoặc bảo lãnh")
+            if model_name == "random_forest":
+                features.update(openml_fields())
+            else:
+                features.update(notebook_fields())
 
             st.space("small")
             submitted = st.form_submit_button(

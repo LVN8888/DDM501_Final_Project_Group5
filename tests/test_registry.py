@@ -129,15 +129,13 @@ class RegistryTests(unittest.TestCase):
         self.commit("docs only")
         self.assertEqual(registry.check(self.root), [])
 
-    def test_sample_changes_do_not_invalidate_registered_model(self):
-        sample = self.root / "ml" / "sample"
-        sample.mkdir()
-        (sample / "run.py").write_text("print('sample')\n")
-        self.assertEqual(registry.uncommitted_code(self.root), [])
+    def test_notebook_modules_are_training_code(self):
         self.train()
         self.push()
-        self.commit("add sample workflow")
-        self.assertEqual(registry.check(self.root), [])
+        (self.root / "ml" / "model_build.py").write_text("print('candidate')\n")
+        self.assertTrue(registry.uncommitted_code(self.root))
+        self.commit("change candidate models")
+        self.assertTrue(registry.check(self.root))
 
     def test_check_flags_training_code_changes(self):
         self.train()

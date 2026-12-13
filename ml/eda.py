@@ -5,7 +5,7 @@ from pathlib import Path
 import pandas as pd
 from matplotlib.figure import Figure
 
-from ml.sample.data_cleaning import NUMERIC_COLUMNS, TARGET
+from ml.data_cleaning import NUMERIC_COLUMNS, TARGET
 
 RISK_GROUPS = ("job", "housing", "saving_accounts", "checking_account", "purpose")
 

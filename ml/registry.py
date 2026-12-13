@@ -34,7 +34,7 @@ ROOT = Path(__file__).resolve().parents[1]
 MODELS_DIR = ROOT / "models"
 REQUIREMENTS = ROOT / "requirements-ml.txt"
 # These paths affect the registered model. The sample has its own data and model bundle.
-CODE_PATHS = ["ml", ":(exclude)ml/registry.py", ":(exclude)ml/sample", "requirements-ml.txt", "configs"]
+CODE_PATHS = ["ml", ":(exclude)ml/registry.py", "requirements-ml.txt", "configs"]
 SKIP_FILES = {"manifest.json", ".train_commit", ".gitkeep", ".gitignore"}
 ENV_VARS = ("R2_ACCOUNT_ID", "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY", "R2_BUCKET")
 

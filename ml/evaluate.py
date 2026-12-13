@@ -1,19 +1,20 @@
 """Evaluate the model in models/ on the held-out test split.  `make evaluate`; CI runs it after `make pull-model`.
 
-1. Re-create the 80/20 split with the seed recorded in metadata.json and check that the test rows
+1. Re-create the training split with the seed recorded in metadata.json and check that the test rows
    are exactly the ones held out at training time (sha256 fingerprint).
 2. Score the test rows once with the saved threshold: ROC-AUC, recall on bad, business cost,
    and the cost of the trivial policies (approve everyone / reject everyone).
 3. Gates (exit code 1 if any fails, so CI blocks the release):
      quality   test ROC-AUC >= 0.70, test recall(bad) >= 0.60, test cost below the trivial policy
      fairness  out-of-fold gaps recorded by ml.train: sex (rows where it is known) and age group.
-               The test groups are too small to gate on (about 30 applicants under 25), so
+               The test groups are too small to gate on, so
                test fairness is reported with 95% intervals but not gated.
 4. Write reports/evaluation.json and reports/evaluation.md (also shown in the CI job summary).
 """
 
 from __future__ import annotations
 
+import argparse
 import json
 import os
 import sys
@@ -22,30 +23,117 @@ from pathlib import Path
 
 import joblib
 import pandas as pd
+from matplotlib.figure import Figure
+from sklearn.base import clone
+from sklearn.calibration import CalibrationDisplay
+from sklearn.metrics import RocCurveDisplay
 
+from ml import data_cleaning
 from ml.config import FAIRNESS_EXCLUDE_GROUPS, MODELS_DIR, REPORTS_DIR, SENSITIVE, TARGET, Settings
 from ml.data import add_sensitive_attributes, encode_target, fingerprint, load_german_credit, split
+from ml.explainability import explain_model
 from ml.metrics import baseline_costs, classification_metrics, group_fairness
+from ml.split import split_data
+from ml.threshold import COST_FN, COST_FP
 from ml.train import METADATA_FILE, MODEL_FILE
+
+RISK_LABELS = ["Very Low", "Low", "Medium", "High", "Very High"]
+
+
+def evaluate_holdout(y: pd.Series, uncalibrated, calibrated, threshold: float) -> dict:
+    report = {
+        "uncalibrated": classification_metrics(y, uncalibrated, 0.5, COST_FN, COST_FP),
+        "calibrated": classification_metrics(y, calibrated, threshold, COST_FN, COST_FP),
+    }
+    for metrics in report.values():
+        metrics["accuracy"] = (metrics["tn"] + metrics["tp"]) / metrics["rows"]
+        metrics["gini"] = 2 * metrics["roc_auc"] - 1
+    return report
+
+
+def risk_assessment(y: pd.Series, probabilities, threshold: float) -> pd.DataFrame:
+    return pd.DataFrame(
+        {
+            "actual_risk": y,
+            "predicted_risk": (probabilities >= threshold).astype(int),
+            "risk_probability": probabilities,
+            "risk_category": pd.cut(
+                probabilities,
+                bins=[0, 0.10, 0.25, 0.50, 0.75, 1],
+                labels=RISK_LABELS,
+                include_lowest=True,
+            ),
+        }
+    )
+
+
+def plot_evaluation(y: pd.Series, uncalibrated, calibrated, output: Path) -> None:
+    figure = Figure(figsize=(10, 4.5), layout="constrained")
+    roc, calibration = figure.subplots(1, 2)
+    for name, proba in (("Before calibration", uncalibrated), ("Calibrated", calibrated)):
+        RocCurveDisplay.from_predictions(y, proba, name=name, ax=roc)
+        CalibrationDisplay.from_predictions(y, proba, n_bins=5, name=name, ax=calibration)
+    roc.set_title("Holdout ROC")
+    calibration.set_title("Holdout calibration")
+    figure.savefig(output, dpi=140)
 
 
 class EvaluationError(RuntimeError):
     """The model cannot be evaluated (missing files, different test rows)."""
 
 
-def evaluate(model, metadata: dict, df: pd.DataFrame, settings: Settings | None = None) -> dict:
+def evaluate(
+    model, metadata: dict, df: pd.DataFrame, settings: Settings | None = None,
+    *, output: Path | None = None, jobs: int = 1, export_predictions: bool = False,
+) -> dict:
     settings = settings or Settings()
     trained = metadata["settings"]
-    split_settings = Settings(seed=trained["seed"], test_size=trained["test_size"])
-    _, test_df = split(add_sensitive_attributes(df), split_settings)
-    if fingerprint(test_df) != metadata["data"]["test_fingerprint"]:
+    notebook = metadata["data"]["source"] == data_cleaning.KAGGLE_DATASET
+    if notebook:
+        train_df, test_df = split_data(data_cleaning.prepare_data(df))
+        digest = data_cleaning.fingerprint(test_df)
+        y_test = test_df[data_cleaning.TARGET]
+    else:
+        split_settings = Settings(seed=trained["seed"], test_size=trained["test_size"])
+        _, test_df = split(add_sensitive_attributes(df), split_settings)
+        digest = fingerprint(test_df)
+        y_test = encode_target(test_df[TARGET])
+    if digest != metadata["data"]["test_fingerprint"]:
         raise EvaluationError("the test rows differ from the ones held out at training time (data or split changed)")
 
-    y_test = encode_target(test_df[TARGET])
-    proba = model.predict_proba(test_df)[:, 1]
+    inputs = metadata["features"]["input_columns"]
+    X_test = test_df[inputs]
+    proba = model.predict_proba(X_test)[:, 1]
     threshold = metadata["decision"]["threshold"]
     cost_fn, cost_fp = metadata["decision"]["cost_false_negative"], metadata["decision"]["cost_false_positive"]
-    test = classification_metrics(y_test, proba, threshold, cost_fn, cost_fp)
+    details = {}
+    if notebook:
+        # Refit the uncalibrated comparison on training rows only, as in the notebook.
+        fitted = clone(model.estimator).fit(train_df[inputs], train_df[data_cleaning.TARGET])
+        before = fitted.predict_proba(X_test)[:, 1]
+        holdout = evaluate_holdout(y_test, before, proba, threshold)
+        test = holdout["calibrated"]
+        details = {
+            "selected_model": metadata["model"]["type"],
+            "train_rows": len(train_df),
+            "holdout_rows": len(test_df),
+            "xgboost_best_cv_roc_auc": metadata["xgboost_best_cv_roc_auc"],
+            "xgboost_best_parameters": metadata["xgboost_best_parameters"],
+            "threshold": threshold,
+            "holdout": holdout,
+        }
+        if output is not None:
+            output.mkdir(parents=True, exist_ok=True)
+            importance = explain_model(fitted, X_test, y_test, jobs)
+            importance.to_csv(output / "feature_importance.csv", index=False)
+            plot_evaluation(y_test, before, proba, output / "evaluation.png")
+            assessment = risk_assessment(y_test, proba, threshold)
+            counts = assessment["risk_category"].value_counts(sort=False)
+            counts.to_csv(output / "risk_distribution.csv", header=["customers"])
+            if export_predictions:
+                assessment.sort_index().to_csv(output / "credit_risk_assessment.csv", index=False)
+    else:
+        test = classification_metrics(y_test, proba, threshold, cost_fn, cost_fp)
     trivial = baseline_costs(y_test, cost_fn, cost_fp)
     y_pred = (proba >= threshold).astype(int)
     test_fairness = {
@@ -70,6 +158,7 @@ def evaluate(model, metadata: dict, df: pd.DataFrame, settings: Settings | None 
 
     return {
         "model_version": metadata["model_version"],
+        **details,
         "evaluated_at": datetime.now(UTC).isoformat(timespec="seconds"),
         "passed": all(g["passed"] for g in gates),
         "gates": gates,
@@ -147,9 +236,20 @@ def load_model(models_dir: Path = MODELS_DIR):
 
 
 def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--csv", type=Path)
+    parser.add_argument("--jobs", type=int, default=1)
+    parser.add_argument("--export-predictions", action="store_true")
+    args = parser.parse_args()
     try:
         model, metadata = load_model()
-        report = evaluate(model, metadata, load_german_credit())
+        if metadata["data"]["source"] == data_cleaning.KAGGLE_DATASET:
+            data = data_cleaning.load_data(args.csv)
+        else:
+            data = load_german_credit()
+        report = evaluate(
+            model, metadata, data, output=REPORTS_DIR, jobs=args.jobs, export_predictions=args.export_predictions
+        )
     except EvaluationError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1

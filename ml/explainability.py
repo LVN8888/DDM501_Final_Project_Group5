@@ -3,7 +3,7 @@
 import pandas as pd
 from sklearn.inspection import permutation_importance
 
-from ml.sample.split import SEED
+from ml.split import SEED
 
 
 def explain_model(model, X: pd.DataFrame, y: pd.Series, jobs: int) -> pd.DataFrame:

@@ -5,7 +5,7 @@ from sklearn.impute import KNNImputer, SimpleImputer
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import OneHotEncoder, StandardScaler
 
-from ml.sample.feature_engineering import CATEGORICAL_FEATURES, INDICATORS, NUMERIC_FEATURES
+from ml.feature_engineering import CATEGORICAL_FEATURES, INDICATORS, NUMERIC_FEATURES
 
 SMOTE_CATEGORIES = [*CATEGORICAL_FEATURES, *INDICATORS]
 

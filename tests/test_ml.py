@@ -5,6 +5,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 HAS_ML = all(importlib.util.find_spec(name) for name in ("numpy", "pandas", "sklearn", "joblib"))
 HAS_API = importlib.util.find_spec("pydantic") is not None and importlib.util.find_spec("fastapi") is not None
@@ -174,6 +175,50 @@ class TrainEvaluateTests(unittest.TestCase):
             self.assertEqual(metadata["model_version"], "20261208T000000Z-abc1234")
             row = self.data.drop(columns="class").head(3)
             np.testing.assert_allclose(model.predict_proba(row), self.result["model"].predict_proba(row))
+
+
+@unittest.skipUnless(HAS_ML, "requirements-ml.txt not installed")
+class NotebookWorkflowTests(unittest.TestCase):
+    def test_kaggle_rows_use_notebook_features_calibration_and_holdout(self):
+        from ml.feature_engineering import INPUT_COLUMNS
+        from ml.model_build import build_models
+
+        rng = np.random.default_rng(42)
+        raw = pd.DataFrame({
+            "Age": rng.integers(19, 65, 120),
+            "Sex": rng.choice(["male", "female"], 120),
+            "Job": rng.integers(0, 4, 120),
+            "Housing": "own",
+            "Saving accounts": rng.choice(["little", None], 120),
+            "Checking account": rng.choice(["moderate", None], 120),
+            "Credit amount": rng.integers(500, 5000, 120),
+            "Duration": rng.integers(6, 36, 120),
+            "Purpose": "radio/TV",
+            "Risk": ["good", "good", "bad"] * 40,
+        })
+        # Exercise real nested calibration without running the full XGBoost grid in CI.
+        scores = pd.DataFrame([{"model": "Logistic Regression", "roc_auc": 0.7, "roc_auc_std": 0.02}])
+        with patch("ml.train.compare_models", return_value=scores), patch("ml.train.tune_xgboost") as tune:
+            tune.return_value.best_score_ = 0.6
+            tune.return_value.best_params_ = {}
+            result = train(raw)
+        meta = result["metadata"]
+        self.assertEqual(meta["features"]["input_columns"], list(INPUT_COLUMNS))
+        self.assertEqual(len(INPUT_COLUMNS), 7)
+        self.assertEqual(meta["data"]["train_rows"], 108)
+        self.assertEqual(meta["model"]["calibration"], "sigmoid")
+        self.assertEqual(set(build_models()), {"Logistic Regression", "Random Forest", "XGBoost"})
+        self.assertIn("unknown", meta["features"]["categories"]["saving_accounts"])
+        report = evaluate(result["model"], meta, raw)
+        self.assertEqual(report["holdout"]["calibrated"]["rows"], 12)
+        self.assertEqual(report["threshold"], meta["decision"]["threshold"])
+        self.assertEqual(len(report["gates"]), 7)
+        with tempfile.TemporaryDirectory() as tmp:
+            save(result, Path(tmp))
+            model, loaded = load_model(Path(tmp))
+            self.assertEqual(loaded["features"], meta["features"])
+            with self.assertRaisesRegex(EvaluationError, "test rows differ"):
+                evaluate(model, loaded, raw.assign(Duration=50))
 
 
 if __name__ == "__main__":
