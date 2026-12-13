@@ -1,21 +1,8 @@
-"""Train the credit-risk model and save it into models/.  Run it with `make train`.
-
-Method (EDA sections 1.2, 8, 9):
-1. Load German Credit (OpenML 31) and translate its labels to the corrected ones.
-2. Stratified 80/20 split, seed 42. The 20% test part is NOT used here: ml.evaluate scores it once.
-3. On the 80% train part, stratified 5-fold CV repeated 3 times gives out-of-fold (OOF)
-   probabilities: each row is scored by models that never saw it.
-4. Decision threshold = the one with the lowest business cost (5 x FN + 1 x FP) on the OOF
-   probabilities. Fairness (sex on rows where it is known, age group) is measured on OOF too.
-5. Refit the pipeline on the whole train part and save:
-     models/model.joblib               sklearn Pipeline, raw applicant rows -> P(bad)
-     models/metadata.json              version, threshold, CV results, data split fingerprint
-     models/monitoring_baseline.json   what the API needs for drift / approval-rate alerts
-Then `make push-model` uploads these files to R2 and writes models/manifest.json.
-"""
+"""Train the notebook workflow and save the calibrated model for serving."""
 
 from __future__ import annotations
 
+import argparse
 import importlib.metadata
 import json
 import platform
@@ -29,6 +16,8 @@ import joblib
 import numpy as np
 import pandas as pd
 
+from ml import data_cleaning, feature_engineering
+from ml.calibration import calibrate_model
 from ml.config import (
     EXCLUDED,
     FAIRNESS_EXCLUDE_GROUPS,
@@ -37,21 +26,86 @@ from ml.config import (
     MONITORED_FEATURES,
     OPENML_ID,
     POSITIVE_LABEL,
+    REPORTS_DIR,
     ROOT,
     SENSITIVE,
     TARGET,
     Settings,
 )
-from ml.data import add_sensitive_attributes, encode_target, fingerprint, load_german_credit, split
+from ml.data import add_sensitive_attributes, encode_target, fingerprint, split
+from ml.eda import write_eda
 from ml.features import MODEL_COLUMNS, build_pipeline, feature_importance
 from ml.metrics import best_threshold, classification_metrics, group_fairness, oof_predict_proba
+from ml.model_build import build_models, compare_models
+from ml.split import FOLDS, SEED, TEST_SIZE, split_data
+from ml.threshold import COST_FN, COST_FP, select_threshold
+from ml.tuning import tune_xgboost
 
 MODEL_FILE = "model.joblib"
 METADATA_FILE = "metadata.json"
 BASELINE_FILE = "monitoring_baseline.json"
 
 
-def train(df: pd.DataFrame, settings: Settings | None = None, model_version: str = "dev") -> dict:
+def train(
+    df: pd.DataFrame, settings: Settings | None = None, model_version: str = "dev",
+    *, jobs: int = 1, output: Path | None = None,
+) -> dict:
+    """Train on raw Kaggle rows. Retain the OpenML experiment for its distinct schema."""
+    if "class" in df and "risk" not in df.columns.str.strip().str.lower():
+        return _train_openml(df, settings, model_version)
+
+    settings = Settings(seed=SEED, test_size=TEST_SIZE, cv_splits=FOLDS, cv_repeats=1, cost_fn=COST_FN, cost_fp=COST_FP)
+    data = data_cleaning.prepare_data(df)
+    train_df, test_df = split_data(data)
+    inputs = list(feature_engineering.INPUT_COLUMNS)
+    X, y = train_df[inputs], train_df[data_cleaning.TARGET]
+    if output is not None:
+        write_eda(df, train_df, output / "eda")
+
+    models = build_models()
+    comparison = compare_models(models, X, y, jobs)
+    search = tune_xgboost(models["XGBoost"], X, y, jobs)
+    leader = comparison.iloc[0]
+    name = leader["model"]
+    selected = models[name]
+    mean, std = leader["roc_auc"], leader["roc_auc_std"]
+    if search.best_score_ > mean:
+        name, selected = "Tuned XGBoost", search.best_estimator_
+        mean, std = search.best_score_, search.cv_results_["std_test_score"][search.best_index_]
+
+    model, oof = calibrate_model(selected, X, y, jobs)
+    threshold, sweep = select_threshold(y, oof)
+    if output is not None:
+        comparison.to_csv(output / "model_comparison.csv", index=False)
+        sweep.to_csv(output / "threshold_sweep.csv", index=False)
+
+    result = _result(model, model_version, settings, train_df, y, oof, threshold, ["credit_amount", "duration"])
+    result["metadata"].update({
+        "model": {"type": name, "calibration": "sigmoid", "file": MODEL_FILE},
+        "features": {
+            "input_columns": inputs,
+            "excluded_from_model": ["age", "sex"],
+            "categories": {
+                col: sorted(X[col].fillna("unknown").unique().tolist())
+                for col in feature_engineering.CATEGORICAL_FEATURES
+            },
+        },
+        "data": {
+            "source": data_cleaning.KAGGLE_DATASET,
+            "rows": len(data),
+            "bad_rate": float(data[data_cleaning.TARGET].mean()),
+            "train_rows": len(train_df),
+            "test_rows": len(test_df),
+            "test_fingerprint": data_cleaning.fingerprint(test_df),
+        },
+        "xgboost_best_cv_roc_auc": search.best_score_,
+        "xgboost_best_parameters": search.best_params_,
+    })
+    result["metadata"]["cv"].update(fold_roc_auc_mean=float(mean), fold_roc_auc_std=float(std))
+    return result
+
+
+def _train_openml(df: pd.DataFrame, settings: Settings | None = None, model_version: str = "dev") -> dict:
     """Fit on the train split of ``df`` (corrected, validated rows). Returns model, metadata, baseline."""
     settings = settings or Settings()
     df = add_sensitive_attributes(df)
@@ -64,26 +118,16 @@ def train(df: pd.DataFrame, settings: Settings | None = None, model_version: str
         pipeline, train_df, y_train, settings.cv_splits, settings.cv_repeats, settings.seed
     )
     threshold = best_threshold(y_train, oof, settings.cost_fn, settings.cost_fp)
-    oof_metrics = classification_metrics(y_train, oof, threshold, settings.cost_fn, settings.cost_fp)
-    oof_pred = (oof >= threshold).astype(int)
-    oof_fairness = {
-        col: group_fairness(y_train, oof_pred, train_df[col], FAIRNESS_EXCLUDE_GROUPS.get(col)) for col in SENSITIVE
-    }
-
     model = pipeline.fit(train_df, y_train)
     model.named_steps["model"].set_params(n_jobs=1)  # the API scores one applicant at a time
 
-    metadata = {
-        "model_version": model_version,
-        "trained_at": datetime.now(UTC).isoformat(timespec="seconds"),
+    result = _result(model, model_version, settings, train_df, y_train, oof, threshold, MONITORED_FEATURES)
+    result["metadata"]["cv"].update(
+        fold_roc_auc_mean=float(np.mean(fold_aucs)),
+        fold_roc_auc_std=float(np.std(fold_aucs, ddof=1)) if len(fold_aucs) > 1 else 0.0,
+    )
+    result["metadata"].update({
         "model": {"type": "random_forest", "params": settings.rf_params, "file": MODEL_FILE},
-        "decision": {
-            "threshold": threshold,
-            "rule": f"reject when P({POSITIVE_LABEL}) >= threshold",
-            "cost_false_negative": settings.cost_fn,
-            "cost_false_positive": settings.cost_fp,
-            "theoretical_threshold": settings.cost_fp / (settings.cost_fn + settings.cost_fp),
-        },
         "features": {
             "input_columns": INPUT_COLUMNS,
             "model_columns": MODEL_COLUMNS,
@@ -98,11 +142,30 @@ def train(df: pd.DataFrame, settings: Settings | None = None, model_version: str
             "test_rows": int(len(test_df)),
             "test_fingerprint": fingerprint(test_df),
         },
+    })
+    return result
+
+
+def _result(model, model_version, settings, train_df, y_train, oof, threshold, monitored):
+    oof_metrics = classification_metrics(y_train, oof, threshold, settings.cost_fn, settings.cost_fp)
+    oof_pred = (oof >= threshold).astype(int)
+    oof_fairness = {
+        col: group_fairness(y_train, oof_pred, train_df[col], FAIRNESS_EXCLUDE_GROUPS.get(col)) for col in SENSITIVE
+    }
+
+    metadata = {
+        "model_version": model_version,
+        "trained_at": datetime.now(UTC).isoformat(timespec="seconds"),
+        "decision": {
+            "threshold": threshold,
+            "rule": f"reject when P({POSITIVE_LABEL}) >= threshold",
+            "cost_false_negative": settings.cost_fn,
+            "cost_false_positive": settings.cost_fp,
+            "theoretical_threshold": settings.cost_fp / (settings.cost_fn + settings.cost_fp),
+        },
         "cv": {
             "n_splits": settings.cv_splits,
             "n_repeats": settings.cv_repeats,
-            "fold_roc_auc_mean": float(np.mean(fold_aucs)),
-            "fold_roc_auc_std": float(np.std(fold_aucs, ddof=1)) if len(fold_aucs) > 1 else 0.0,
             "oof": oof_metrics,
             "fairness": oof_fairness,
         },
@@ -120,7 +183,7 @@ def train(df: pd.DataFrame, settings: Settings | None = None, model_version: str
         "approval_rate": oof_metrics["approval_rate"],
         "numeric_features": {
             col: {"mean": float(train_df[col].mean()), "stddev": float(train_df[col].std(ddof=1))}
-            for col in MONITORED_FEATURES
+            for col in monitored
         },
     }
     return {"model": model, "metadata": metadata, "baseline": baseline}
@@ -146,8 +209,12 @@ def training_commit(root: Path = ROOT) -> str:
 
 
 def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--csv", type=Path)
+    parser.add_argument("--jobs", type=int, default=1)
+    args = parser.parse_args()
     version = f"{datetime.now(UTC):%Y%m%dT%H%M%SZ}-{training_commit()[:7]}"
-    result = train(load_german_credit(), Settings(), version)
+    result = train(data_cleaning.load_data(args.csv), model_version=version, jobs=args.jobs, output=REPORTS_DIR)
     for path in save(result):
         print(f"saved {path.relative_to(ROOT).as_posix()}")
     meta = result["metadata"]

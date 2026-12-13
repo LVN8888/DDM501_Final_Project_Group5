@@ -10,9 +10,9 @@ from sklearn.model_selection import cross_validate
 from sklearn.preprocessing import FunctionTransformer
 from xgboost import XGBClassifier
 
-from ml.sample.feature_engineering import add_features
-from ml.sample.preprocessing import SMOTE_CATEGORIES, build_encoder, build_preprocessor
-from ml.sample.split import SEED, SMOTE_NEIGHBORS, validation_folds
+from ml.feature_engineering import add_features
+from ml.preprocessing import SMOTE_CATEGORIES, build_encoder, build_preprocessor
+from ml.split import SEED, SMOTE_NEIGHBORS, validation_folds
 
 SCORING = {
     "accuracy": "accuracy",

@@ -4,7 +4,7 @@ import pandas as pd
 from sklearn.model_selection import GridSearchCV
 from sklearn.pipeline import Pipeline
 
-from ml.sample.split import validation_folds
+from ml.split import validation_folds
 
 
 def tune_xgboost(model: Pipeline, X: pd.DataFrame, y: pd.Series, jobs: int) -> GridSearchCV:

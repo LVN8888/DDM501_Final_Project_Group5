@@ -3,6 +3,16 @@ from typing import Any
 from pydantic import BaseModel, Field
 
 TRAINED_MODEL_FEATURES_EXAMPLE = {
+    "credit_amount": 2500,
+    "duration": 12,
+    "job": "2",
+    "housing": "own",
+    "saving_accounts": "little",
+    "checking_account": "unknown",
+    "purpose": "radio/TV",
+}
+
+OPENML_FEATURES_EXAMPLE = {
     "checking_status": "< 0 DM",
     "duration": 12,
     "credit_history": "existing paid back so far",
@@ -23,6 +33,10 @@ PREDICTION_REQUEST_EXAMPLES = {
         "summary": "Trained model",
         "value": {"features": TRAINED_MODEL_FEATURES_EXAMPLE},
     },
+    "openml": {
+        "summary": "Legacy OpenML model",
+        "value": {"features": OPENML_FEATURES_EXAMPLE},
+    },
     "mock": {
         "summary": "Mock model (MOCK_MODEL=true)",
         "value": {"features": {"duration": 12}},
@@ -31,12 +45,9 @@ PREDICTION_REQUEST_EXAMPLES = {
 
 
 class PredictionRequest(BaseModel):
-    # The trained model checks its input columns and their levels (ml.data.CATEGORIES, the
-    # corrected German Credit labels, not the OpenML ones) and ignores other fields.
-    # TODO: Accept personal_status and foreign_worker separately for fairness audit.
     features: dict[str, Any] = Field(
         min_length=1,
-        description="Applicant features. The trained model requires the 13 fields in the trained model example.",
+        description="Applicant features. The trained model requires the seven fields in the trained model example.",
         examples=[TRAINED_MODEL_FEATURES_EXAMPLE],
     )
 

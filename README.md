@@ -38,23 +38,30 @@ After the checks pass on a push to `main`, the workflow publishes the tested ima
 
 ## Training and evaluation
 
-The settings live in `ml/config.py` and follow the EDA (`eda/eda_german_credit.ipynb`, sections 1.2, 8 and 9).
+The default workflow follows [Credit Risk Assessment Sample](eda/Credit_Risk_Assessment_Sample.ipynb).
+It uses the [Kaggle German Credit Risk CSV](https://www.kaggle.com/datasets/kabure/german-credit-data-with-risk).
+KaggleHub downloads and caches the dataset. Pass `--csv data/raw/german_credit_data.csv` to each command to use a local copy.
 
-`python -m ml.train` (run through `make train`):
+```bash
+python -m pip install -r requirements-ml.txt
+python -m ml.run
+```
 
-1. Loads German Credit (OpenML 31, cached in `data/raw/`, never committed) and translates the OpenML labels to the corrected ones (Groemping 2019). It validates every column, level and range.
-2. Splits the rows 80/20, stratified, seed 42. The 20% test part is not touched here.
-3. Runs stratified 5-fold cross-validation three times on the 80% part. Each training row gets an out-of-fold (OOF) probability from models that never saw it.
-4. Picks the decision threshold with the lowest business cost on the OOF probabilities: 5 per approved defaulter, 1 per rejected good client. An applicant is rejected when P(bad) >= threshold. Fairness is measured on the same OOF predictions: approval-rate and error-rate gaps by sex (on the rows where sex is known) and by age group (<25 / >=25).
-5. Refits a random forest (300 trees, depth 8) on the 80% part and saves three files into `models/`:
-   - `model.joblib`: an sklearn pipeline that takes raw applicant columns and returns P(bad). It builds `monthly_payment` and `log_credit_amount` itself and merges the rare `purpose` levels. `personal_status` and `foreign_worker` are never used.
-   - `metadata.json`: the version, threshold, cost matrix, CV results, OOF fairness, feature importance, and a sha256 fingerprint of the test rows.
-   - `monitoring_baseline.json`: the threshold, OOF approval rate and training mean / standard deviation of the monitored request fields, in the format `MONITORING_BASELINE_PATH` expects.
+`ml.run` writes the full notebook run to `reports/sample/`, including the calibrated
+`german_credit_risk_model.joblib` bundle, EDA, model comparison, threshold sweep, evaluation plots,
+risk distribution and permutation importance. Use `--output` to change the directory, `--jobs` for parallel
+workers and `--export-predictions` to include individual holdout predictions.
 
-`python -m ml.evaluate` (`make evaluate`; CI runs it on the registered model):
+For an API model, run `python -m ml.train` followed by `python -m ml.evaluate`. These use the same workflow.
 
-1. Re-creates the split and checks the fingerprint, so the test rows are exactly the ones held out at training time.
-2. Scores them once and applies the gates. The run fails when any gate fails.
+1. Normalize the CSV, encode bad credit as 1, and reserve a stratified 10% holdout with seed 42.
+2. Summarize the training rows and engineer monthly and log credit amounts and missing-account flags.
+   Apply imputation, scaling, SMOTENC and one-hot encoding inside each training fold.
+3. Compare logistic regression, random forest and XGBoost by five-fold ROC-AUC. Select tuned XGBoost if its grid search beats the best candidate.
+4. Fit sigmoid calibration and minimize 5 × false negatives + false positives on out-of-fold predictions.
+   Audit sex and age group separately from the model inputs.
+5. Save the calibrated pipeline, metadata and monitoring baseline in `models/`. Evaluation verifies the holdout
+   fingerprint, compares probabilities before and after calibration, and applies the gates below.
 
 | Gate | Rule |
 |---|---|
@@ -64,7 +71,7 @@ The settings live in `ml/config.py` and follow the EDA (`eda/eda_german_credit.i
 | OOF demographic parity / equalized odds difference, sex | <= 0.10 / <= 0.20 |
 | OOF demographic parity / equalized odds difference, age group | <= 0.30 / <= 0.35 |
 
-Fairness gates use OOF predictions because the test groups are small (about 30 applicants under 25). Test fairness is reported with 95% Wilson intervals. The results are written to `reports/evaluation.json` and `reports/evaluation.md`, and shown in the CI job summary.
+Fairness gates use OOF predictions because the test groups are small. Test fairness is reported with 95% Wilson intervals. The results are written to `reports/evaluation.json` and `reports/evaluation.md`, and shown in the CI job summary.
 
 ## Model release
 
@@ -79,19 +86,6 @@ CI then checks that the training code has not changed since the training commit 
 
 Repository secrets needed by CI: `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET`. Give CI an "Object Read" token; only the training machine needs write access. `requirements-ml.txt` pins exact versions because the model is pickled and must load with the versions it was trained with.
 
-## Credit Risk Assessment Sample
-
-The [sample notebook](eda/Credit_Risk_Assessment_Sample.ipynb) also runs as Python modules under [`ml/sample/`](ml/sample/). It uses `german_credit_data.csv` from the [Kaggle German Credit Risk dataset](https://www.kaggle.com/datasets/kabure/german-credit-data-with-risk).
-
-```powershell
-python -m pip install -r ml/sample/requirements.txt
-python -m ml.sample.run
-```
-
-KaggleHub downloads the CSV on the first run and caches it locally. To use an existing copy, run `python -m ml.sample.run --csv data/raw/german_credit_data.csv`.
-
-The workflow writes EDA, model comparisons, a threshold sweep, holdout metrics and plots, permutation importance, and a calibrated model bundle to `reports/sample/`. Use `--output` to choose a different folder or `--export-predictions` to save individual holdout scores. The bundle takes the normalized sample input columns listed in its `features` field and predicts the probability of bad credit. The sample's outputs go in `reports/`, outside the registered API model's `models/` directory.
-
 ## Serving: mock or trained model
 
 `MOCK_MODEL` selects what the API serves:
@@ -101,7 +95,10 @@ The workflow writes EDA, model comparisons, a threshold sweep, holdout metrics a
 | `true` | always P(bad) = 0.25, version `mock` | nothing; no ML packages |
 | `false` (default) | P(bad) from the trained pipeline, version from `metadata.json` | `model.joblib` and `metadata.json` in `MODEL_DIR` (default `models/`) |
 
-With the trained model, `/predict` checks the model's 13 input columns: every one is required, categorical values must be the corrected labels in `ml/data.py` (`CATEGORIES`), and numbers must be positive. Other fields are ignored. A request that breaks these rules gets a 422 that lists each problem, because the encoders would otherwise treat an unknown label as missing and still return a probability. If the model files cannot be loaded, the cause is logged, `/model/info` reports `ready: false` and `/predict` answers 503.
+The notebook model requires `credit_amount`, `duration`, `job`, `housing`, `saving_accounts`,
+`checking_account` and `purpose`. Use positive numbers for amount and duration, job codes 0–3 and
+`unknown` for missing accounts. The API checks categories against training metadata. The legacy
+OpenML model still accepts its original 13 fields. Swagger provides examples for both. If the model files cannot be loaded, the cause is logged, `/model/info` reports `ready: false` and `/predict` answers 503.
 
 The monitoring baseline follows the mode: `models/monitoring_baseline.json` for the trained model, `monitoring/mock_baseline.json` for the mock. `MONITORING_BASELINE_PATH` overrides it.
 

@@ -1,7 +1,7 @@
-"""Training settings: one place for every number the pipeline and its gates use.
+"""Shared paths, release gates and legacy OpenML settings.
 
-They mirror the EDA (eda/eda_german_credit.ipynb, sections 1.2, 8 and 9). A change here
-changes the model, so `ml.registry check` treats this file as training code.
+The notebook workflow defines its inputs in feature_engineering, split in split
+and decision costs in threshold. OpenML constants support the original model.
 """
 
 from __future__ import annotations

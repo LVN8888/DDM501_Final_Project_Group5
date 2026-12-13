@@ -1,5 +1,6 @@
 """Load and clean the German Credit CSV used by the sample notebook."""
 
+import hashlib
 from pathlib import Path
 
 import pandas as pd
@@ -43,3 +44,15 @@ def clean_data(raw: pd.DataFrame) -> pd.DataFrame:
     for column in ACCOUNT_COLUMNS:
         frame[column] = frame[column].fillna("unknown")
     return frame
+
+
+def prepare_data(raw: pd.DataFrame) -> pd.DataFrame:
+    """Keep sensitive attributes for the fairness report only."""
+    data = clean_data(raw)
+    data["age_group"] = pd.cut(data["age"], bins=[0, 24, 200], labels=["<25", ">=25"]).astype(str)
+    return data
+
+
+def fingerprint(data: pd.DataFrame) -> str:
+    rows = data.sort_index().to_csv(index=True, lineterminator="\n")
+    return hashlib.sha256(rows.encode("utf-8")).hexdigest()
