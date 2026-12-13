@@ -10,7 +10,15 @@ from unittest.mock import patch
 
 from pydantic import ValidationError
 
-from app.rules import RULE_SET_FILE, RuleOutcome, check_application, evaluate_rules, load_rule_set
+from app.rules import (
+    RULE_SET_FILE,
+    PolicyDecision,
+    RuleOutcome,
+    check_application,
+    decide,
+    evaluate_rules,
+    load_rule_set,
+)
 
 HAS_ML = all(importlib.util.find_spec(name) for name in ("numpy", "pandas", "sklearn", "joblib"))
 
@@ -141,6 +149,31 @@ class RuleTests(unittest.TestCase):
             check_application({"checking_status": "little"}, RULES),
             ["checking_status: 'little' is not one of ['no account', '< 0 DM', '0-200 DM', '>= 200 DM / salary']"],
         )
+
+
+class DecisionTests(unittest.TestCase):
+    T = 0.21
+
+    def test_r1_rejects_whatever_the_score(self):
+        self.assertEqual(decide(0.01, self.T, [R1, R3], 35, RULES), PolicyDecision("reject", (R1, R3)))
+
+    def test_low_score_approves_and_keeps_codes(self):
+        self.assertEqual(decide(0.10, self.T, [R5], 35, RULES), PolicyDecision("approve", (R5,)))
+
+    def test_probability_at_threshold_is_not_approved(self):
+        self.assertEqual(decide(0.21, self.T, [], 35, RULES).decision, "reject")
+
+    def test_high_score_with_codes_is_referred(self):
+        self.assertEqual(decide(0.70, self.T, [R5], 35, RULES), PolicyDecision("refer", (R5,)))
+
+    def test_young_applicant_review_boundary(self):
+        young = "YOUNG_APPLICANT_REVIEW"
+        self.assertEqual(decide(0.70, self.T, [], 24, RULES), PolicyDecision("refer", (young,)))
+        for age in (25, None, True):
+            with self.subTest(age=age):
+                self.assertEqual(decide(0.70, self.T, [], age, RULES), PolicyDecision("reject", ()))
+        self.assertEqual(decide(0.70, self.T, [R6], 22, RULES), PolicyDecision("refer", (R6, young)))
+        self.assertEqual(decide(0.10, self.T, [], 22, RULES), PolicyDecision("approve", ()))
 
 
 if __name__ == "__main__":

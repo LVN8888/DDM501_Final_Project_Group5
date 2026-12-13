@@ -112,3 +112,24 @@ def evaluate_rules(features: dict[str, Any], rule_set: RuleSet) -> RuleOutcome:
     if number("age") is None:
         outcome.not_evaluated.append(YOUNG_APPLICANT_REVIEW)
     return outcome
+
+
+@dataclass(frozen=True)
+class PolicyDecision:
+    decision: str
+    reason_codes: tuple[str, ...]
+
+
+def decide(probability: float, threshold: float, codes: list[str], age: Any, rule_set: RuleSet) -> PolicyDecision:
+    """The RB-1.1 decision table: R1 rejects, a low score approves, codes or youth refer."""
+    reasons = tuple(codes)
+    if NEGATIVE_BALANCE_LONG_TERM in codes:
+        return PolicyDecision("reject", reasons)
+    if probability < threshold:
+        return PolicyDecision("approve", reasons)
+    young = _is_number(age) and age < rule_set.young_applicant_age
+    if young:
+        reasons += (YOUNG_APPLICANT_REVIEW,)
+    if reasons:
+        return PolicyDecision("refer", reasons)
+    return PolicyDecision("reject", reasons)
