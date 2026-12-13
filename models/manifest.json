@@ -1,8 +1,8 @@
 {
-  "model_version": "20261208T060759Z-442fd08",
-  "train_commit": "442fd0876feff2879da7a91e0472ef63631bc187",
-  "trained_at": "2026-12-08T06:07:56+00:00",
-  "pushed_at": "2026-12-08T06:08:18+00:00",
+  "model_version": "20261213T110729Z-b171ddd",
+  "train_commit": "b171ddd81fe953024ee5fc14049c1c93620e147c",
+  "trained_at": "2026-12-13T11:07:07+00:00",
+  "pushed_at": "2026-12-13T11:11:57+00:00",
   "environment": {
     "python": "3.12",
     "packages": {
@@ -11,24 +11,28 @@
       "scikit-learn": "1.9.1",
       "scipy": "1.18.1",
       "joblib": "1.6.0",
-      "boto3": "1.44.19"
+      "boto3": "1.44.19",
+      "imbalanced-learn": "0.14.2",
+      "kagglehub": "1.0.3",
+      "matplotlib": "3.11.2",
+      "xgboost": "3.4.1"
     }
   },
   "files": {
     "metadata.json": {
-      "key": "models/20261208T060759Z-442fd08/metadata.json",
-      "sha256": "3a5c19c5b1b1d707b1de0029c87d384cc75417d065332e1c91598ed79f8410a1",
-      "bytes": 6360
+      "key": "models/20261213T110729Z-b171ddd/metadata.json",
+      "sha256": "5f689808bdca39395588395259e9b4ff59b8da1f799af586393c59e6c4664ee7",
+      "bytes": 4816
     },
     "model.joblib": {
-      "key": "models/20261208T060759Z-442fd08/model.joblib",
-      "sha256": "7189ed88853565fefce3ab03e67588902fdec417efe69c294763bb4a484275a6",
-      "bytes": 3659339
+      "key": "models/20261213T110729Z-b171ddd/model.joblib",
+      "sha256": "41a5b2dfb65cc25a052c80d6e5129d4f2821e96a18797f8ba3a317ea3979ad38",
+      "bytes": 4697281
     },
     "monitoring_baseline.json": {
-      "key": "models/20261208T060759Z-442fd08/monitoring_baseline.json",
-      "sha256": "6f12d651cba21d31b8629bd8eb933d7af1745f8439525dff3d01d10862dd50ac",
-      "bytes": 507
+      "key": "models/20261213T110729Z-b171ddd/monitoring_baseline.json",
+      "sha256": "3f1e4e06663c1f9bd5deac88c0d8f16dcba5acadcfd4c6e9dd8c9111161eee0b",
+      "bytes": 355
     }
   }
 }
