@@ -56,6 +56,18 @@ class PredictionMetrics:
             ("model_version", "decision"),
             registry=self._registry,
         )
+        self._policy_decisions = Counter(
+            "credit_policy_decisions_total",
+            "Credit policy decisions (approve, refer, reject) returned by /predict.",
+            ("rule_set_version", "decision"),
+            registry=self._registry,
+        )
+        self._rule_hits = Counter(
+            "credit_rule_hits_total",
+            "Reason codes returned by /predict, one count per code.",
+            ("rule_set_version", "code"),
+            registry=self._registry,
+        )
         self._registry.register(self)
 
         if baseline is not None:
@@ -68,6 +80,9 @@ class PredictionMetrics:
     def record(self, features: dict[str, Any], prediction: PredictionResponse) -> None:
         version = prediction.model_version
         self._pd.labels(version).observe(prediction.probability)
+        self._policy_decisions.labels(prediction.rule_set_version, prediction.decision).inc()
+        for code in prediction.reason_codes:
+            self._rule_hits.labels(prediction.rule_set_version, code).inc()
 
         baseline = self._baseline
         if baseline is None or baseline.model_version != version:

@@ -110,6 +110,11 @@ retraining. The rules read their own policy fields, sent beside the model inputs
 (with the Kaggle model the first five are extra fields the model ignores). A rule whose fields are
 missing or not usable does not fire and is listed in `rules_not_evaluated`.
 
+`/metrics` counts the policy beside the model metrics:
+
+- `credit_policy_decisions_total{rule_set_version, decision}`: decisions returned by `/predict`.
+- `credit_rule_hits_total{rule_set_version, code}`: reason codes returned, one count per code.
+
 The notebook model requires `credit_amount`, `duration`, `job`, `housing`, `saving_accounts`,
 `checking_account` and `purpose`. Use positive numbers for amount and duration, job codes 0–3 and
 `unknown` for missing accounts. The API checks categories against training metadata. The legacy

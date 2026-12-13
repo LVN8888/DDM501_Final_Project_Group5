@@ -163,6 +163,19 @@ class ApiTests(unittest.TestCase):
             with patch("app.prediction_metrics.monotonic", return_value=310):
                 self.assertNotIn(drift, self.scrape_metrics())
 
+    def test_policy_decisions_and_rule_hits_are_counted(self):
+        app.dependency_overrides[get_prediction_service] = provide(PredictionService(FakeModel(0.7)))
+        asyncio.run(request("POST", "/predict", {"features": {"employment": "<1", "age": 35}}))
+        asyncio.run(request("POST", "/predict", {"features": {"age": 40}}))
+        samples = self.scrape_metrics()
+
+        def key(name, **labels):
+            return name, frozenset({"rule_set_version": "RB-1.1", **labels}.items())
+
+        self.assertEqual(samples[key("credit_policy_decisions_total", decision="refer")], 1)
+        self.assertEqual(samples[key("credit_policy_decisions_total", decision="reject")], 1)
+        self.assertEqual(samples[key("credit_rule_hits_total", code="UNSTABLE_INCOME")], 1)
+
     def test_model_is_not_ready(self):
         status, body = asyncio.run(request("GET", "/model/info"))
         self.assertEqual(status, 200)
