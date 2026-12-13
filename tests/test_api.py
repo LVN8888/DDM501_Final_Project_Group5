@@ -59,6 +59,11 @@ async def request(method: str, path: str, payload: dict | None = None):
     return response["status"], response_body.decode()
 
 
+def provide(service):
+    """A dependency override that returns this service (a closure, not a default argument FastAPI would parse)."""
+    return lambda: service
+
+
 class FakeModel:
     threshold = 0.5
 
@@ -188,8 +193,7 @@ class ApiTests(unittest.TestCase):
         ]
         for features, probability, decision, codes in cases:
             with self.subTest(features=features, probability=probability):
-                service = PredictionService(FakeModel(probability))
-                app.dependency_overrides[get_prediction_service] = lambda service=service: service
+                app.dependency_overrides[get_prediction_service] = provide(PredictionService(FakeModel(probability)))
                 status, body = asyncio.run(request("POST", "/predict", {"features": features}))
                 self.assertEqual(status, 200)
                 self.assertEqual((body["decision"], body["reason_codes"]), (decision, codes))
