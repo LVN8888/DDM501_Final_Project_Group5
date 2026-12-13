@@ -5,6 +5,7 @@ from fastapi import Body, Depends, FastAPI, HTTPException, Response, status
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 
 from app.metrics import RequestMetricsMiddleware, model_ready, registry
+from app.rules import INCOMPLETE_APPLICATION, load_rule_set
 from app.schemas import PREDICTION_REQUEST_EXAMPLES, ModelInfo, PredictionRequest, PredictionResponse
 from app.service import (
     InvalidFeaturesError,
@@ -15,13 +16,15 @@ from app.service import (
     load_baseline,
 )
 
+RULE_SET = load_rule_set()  # a bad rule file stops the app here, not at the first request
+
 app = FastAPI(title="Credit Risk Assessment API", version="0.1.0")
 app.add_middleware(RequestMetricsMiddleware)
 
 
 @lru_cache
 def get_prediction_service() -> PredictionService:
-    return PredictionService(create_model(), load_baseline(baseline_path()))
+    return PredictionService(create_model(), load_baseline(baseline_path()), RULE_SET)
 
 
 @app.get("/health", tags=["System"], summary="Check API health")
@@ -49,9 +52,9 @@ def model_info(
     "/predict",
     response_model=PredictionResponse,
     tags=["Prediction"],
-    summary="Estimate probability of default",
+    summary="Estimate probability of default and return the credit policy decision",
     responses={
-        422: {"description": "Invalid request body or features"},
+        422: {"description": "Invalid request body, or an incomplete application (code INCOMPLETE_APPLICATION)"},
         503: {"description": "Model is not configured or ready"},
     },
 )
@@ -62,9 +65,8 @@ def predict(
     try:
         return service.predict(request)
     except InvalidFeaturesError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=exc.errors
-        ) from exc
+        detail = {"code": INCOMPLETE_APPLICATION, "errors": exc.errors, "rule_set_version": service.rule_set.version}
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=detail) from exc
     except ModelNotReadyError as exc:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)

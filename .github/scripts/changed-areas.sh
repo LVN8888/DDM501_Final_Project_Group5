@@ -13,7 +13,7 @@ if [ "${1:-}" = "--all" ]; then
 else
   while IFS= read -r path; do
     case "$path" in
-      app/* | requirements.txt | tests/test_api.py) api=true ;;
+      app/* | requirements.txt | tests/test_api.py | tests/test_rules.py) api=true ;;
       ml/* | requirements-ml.txt | models/manifest.json | tests/test_ml.py | tests/test_registry.py | tests/test_serving.py) ml=true ;;
       Dockerfile) image=true ;;
       .dockerignore) image=true ui=true pipeline=true ;;

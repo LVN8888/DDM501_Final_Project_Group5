@@ -1,0 +1,17 @@
+{
+  "version": "RB-1.1",
+  "min_age": 18,
+  "long_term_months": 24,
+  "max_auto_term_months": 36,
+  "max_auto_amount": 10000,
+  "high_instalment_max_code": 1,
+  "negative_balance_levels": ["< 0 DM"],
+  "low_savings_levels": ["< 100 DM"],
+  "unstable_employment_levels": ["unemployed", "<1"],
+  "young_applicant_age": 25,
+  "field_levels": {
+    "checking_status": ["no account", "< 0 DM", "0-200 DM", ">= 200 DM / salary"],
+    "savings_status": ["unknown / none", "< 100 DM", "100-500 DM", "500-1000 DM", ">= 1000 DM"],
+    "employment": ["unemployed", "<1", "1<=X<4", "4<=X<7", ">=7"]
+  }
+}

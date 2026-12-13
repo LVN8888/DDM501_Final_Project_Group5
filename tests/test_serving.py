@@ -78,8 +78,18 @@ class TrainedModelServingTests(unittest.TestCase):
         del features["housing"]
         status, body = asyncio.run(request("POST", "/predict", {"features": features}))
         self.assertEqual(status, 422)
-        refused = [error.split(":")[0] for error in body["detail"]]
+        self.assertEqual(body["detail"]["code"], "INCOMPLETE_APPLICATION")
+        refused = [error.split(":")[0] for error in body["detail"]["errors"]]
         self.assertEqual(refused, ["duration", "age", "checking_status", "housing"])
+
+    def test_trained_model_returns_a_policy_decision(self):
+        threshold = self.result["metadata"]["decision"]["threshold"]
+        self.assertEqual(self.model.threshold, threshold)
+        status, body = asyncio.run(request("POST", "/predict", {"features": APPLICANT}))
+        self.assertEqual(status, 200)
+        self.assertEqual(body["rule_set_version"], "RB-1.1")
+        self.assertIn("NO_LIQUIDITY", body["reason_codes"])
+        self.assertEqual(body["decision"], "approve" if body["probability"] < threshold else "refer")
 
     def test_the_model_baseline_is_used_for_monitoring(self):
         self.assertEqual(baseline_path(), self.model_dir / "monitoring_baseline.json")
