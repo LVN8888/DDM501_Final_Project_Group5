@@ -1,0 +1,192 @@
+{
+  "rules": [
+    {
+      "rule": "R1",
+      "source": "APS 220, APG 223 – khả năng trả nợ",
+      "condition": "Tài khoản vãng lai âm và thời hạn > 24 tháng",
+      "action": "reject",
+      "hit_rate": 0.064,
+      "bad_rate_hit": 0.656
+    },
+    {
+      "rule": "R2",
+      "source": "APG 223 – khoản vay rủi ro cao",
+      "condition": "Số tiền vay > 10.000 DM",
+      "action": "refer",
+      "hit_rate": 0.04,
+      "bad_rate_hit": 0.6
+    },
+    {
+      "rule": "R3",
+      "source": "APG 223 – khoản vay rủi ro cao",
+      "condition": "Thời hạn > 36 tháng",
+      "action": "refer",
+      "hit_rate": 0.087,
+      "bad_rate_hit": 0.517
+    },
+    {
+      "rule": "R4",
+      "source": "APG 223 – khả năng trả nợ, đệm tài chính",
+      "condition": "Trả góp mức 4 và tiết kiệm < 100 DM",
+      "action": "refer",
+      "hit_rate": 0.281,
+      "bad_rate_hit": 0.406
+    },
+    {
+      "rule": "R5",
+      "source": "APG 223 – xác minh thu nhập",
+      "condition": "Thất nghiệp hoặc đi làm < 1 năm",
+      "action": "refer",
+      "hit_rate": 0.234,
+      "bad_rate_hit": 0.397
+    },
+    {
+      "rule": "R6",
+      "source": "APS 220 – đánh giá khả năng trả nợ",
+      "condition": "Tài khoản vãng lai âm và tiết kiệm < 100 DM",
+      "action": "refer",
+      "hit_rate": 0.219,
+      "bad_rate_hit": 0.521
+    }
+  ],
+  "summary_4_seeds": {
+    "refer_rate": {
+      "mean": 0.541,
+      "std": 0.034
+    },
+    "bad_rate_refer": {
+      "mean": 0.38,
+      "std": 0.029
+    },
+    "bad_rate_auto_approve": {
+      "mean": 0.139,
+      "std": 0.045
+    },
+    "strict": {
+      "cost": {
+        "mean": 0.635,
+        "std": 0.098
+      },
+      "recall_bad": {
+        "mean": 0.812,
+        "std": 0.063
+      },
+      "approval_rate": {
+        "mean": 0.402,
+        "std": 0.047
+      },
+      "age_dpd": {
+        "mean": 0.096,
+        "std": 0.068
+      },
+      "age_disparate_impact": {
+        "mean": 0.761,
+        "std": 0.179
+      }
+    },
+    "lenient": {
+      "cost": {
+        "mean": 1.324,
+        "std": 0.042
+      },
+      "recall_bad": {
+        "mean": 0.129,
+        "std": 0.028
+      },
+      "approval_rate": {
+        "mean": 0.944,
+        "std": 0.013
+      },
+      "age_dpd": {
+        "mean": 0.016,
+        "std": 0.011
+      },
+      "age_disparate_impact": {
+        "mean": 0.984,
+        "std": 0.011
+      }
+    }
+  },
+  "runs": [
+    {
+      "seed": 42,
+      "refer_rate": 0.56,
+      "bad_rate_refer": 0.3392857142857143,
+      "bad_rate_auto_approve": 0.1891891891891892,
+      "strict": {
+        "cost": 0.75,
+        "recall_bad": 0.7666666666666667,
+        "approval_rate": 0.37,
+        "age_dpd": 0.17295747730530336,
+        "age_disparate_impact": 0.5715976331360947
+      },
+      "lenient": {
+        "cost": 1.33,
+        "recall_bad": 0.13333333333333333,
+        "approval_rate": 0.93,
+        "age_dpd": 0.008600095556617227,
+        "age_disparate_impact": 0.9907692307692308
+      }
+    },
+    {
+      "seed": 7,
+      "refer_rate": 0.51,
+      "bad_rate_refer": 0.39215686274509803,
+      "bad_rate_auto_approve": 0.15730337078651685,
+      "strict": {
+        "cost": 0.675,
+        "recall_bad": 0.7666666666666667,
+        "approval_rate": 0.445,
+        "age_dpd": 0.03649929421254283,
+        "age_disparate_impact": 0.9189431258396776
+      },
+      "lenient": {
+        "cost": 1.365,
+        "recall_bad": 0.1,
+        "approval_rate": 0.955,
+        "age_dpd": 0.0280298447267594,
+        "age_disparate_impact": 0.9707737594617326
+      }
+    },
+    {
+      "seed": 1,
+      "refer_rate": 0.58,
+      "bad_rate_refer": 0.3793103448275862,
+      "bad_rate_auto_approve": 0.08450704225352113,
+      "strict": {
+        "cost": 0.525,
+        "recall_bad": 0.9,
+        "approval_rate": 0.355,
+        "age_dpd": 0.1328896955031256,
+        "age_disparate_impact": 0.6449353448275863
+      },
+      "lenient": {
+        "cost": 1.265,
+        "recall_bad": 0.16666666666666666,
+        "approval_rate": 0.935,
+        "age_dpd": 0.004638031861262326,
+        "age_disparate_impact": 0.9950431034482758
+      }
+    },
+    {
+      "seed": 2024,
+      "refer_rate": 0.515,
+      "bad_rate_refer": 0.4077669902912621,
+      "bad_rate_auto_approve": 0.125,
+      "strict": {
+        "cost": 0.59,
+        "recall_bad": 0.8166666666666667,
+        "approval_rate": 0.44,
+        "age_dpd": 0.04017857142857145,
+        "age_disparate_impact": 0.9099999999999999
+      },
+      "lenient": {
+        "cost": 1.335,
+        "recall_bad": 0.11666666666666667,
+        "approval_rate": 0.955,
+        "age_dpd": 0.02083333333333337,
+        "age_disparate_impact": 0.9782608695652174
+      }
+    }
+  ]
+}
