@@ -9,14 +9,14 @@ Bản PDF của các tab trên doc chung của nhóm. Doc chung là bản để 
 | [02_Phu_luc_A6_Co_so_quyet_dinh.pdf](02_Phu_luc_A6_Co_so_quyet_dinh.pdf) | Phụ lục A.6: quyết định D1–D11 và số liệu làm căn cứ |
 | [03_Phan_B_Kien_truc_HLD.pdf](03_Phan_B_Kien_truc_HLD.pdf) | Phần B: thiết kế hệ thống mức cao (HLD), gồm luồng huấn luyện lại tự động |
 | [HLD_kien_truc_tong_quan.html](HLD_kien_truc_tong_quan.html) | Sơ đồ kiến trúc, bản tương tác |
-| [04_Rule_based_RB-1.0.pdf](04_Rule_based_RB-1.0.pdf) | Bộ rule tín dụng RB-1.0 theo APS 220 và APG 223 |
-| [05_Danh_gia_bo_rule.pdf](05_Danh_gia_bo_rule.pdf) | Đánh giá RB-1.0 so với model |
-| [phan_tich/](phan_tich/) | Script tạo số liệu cho A.6 và tab đánh giá rule, kèm kết quả JSON |
+| [04_Rule_based_RB-1.1.pdf](04_Rule_based_RB-1.1.pdf) | Bộ rule tín dụng RB-1.1 theo APS 220 và APG 223, khớp với `app/rules/` |
+| [05_Danh_gia_bo_rule.pdf](05_Danh_gia_bo_rule.pdf) | Đánh giá RB-1.1 so với model, số liệu từ `experiments/rule_based_evaluation.py` |
+| [phan_tich/](phan_tich/) | Script tạo số liệu cho A.6, kèm kết quả JSON. `rule_based_experiment.py` là bản đánh giá RB-1.0 cũ trên nhãn OpenML gốc, chỉ giữ để tham khảo |
 
 ## Liên hệ với code trong repo
 
-* **Bộ rule:** code đang phục vụ RB-1.1 (`app/rules/`), cài đặt từ RB-1.0 ở đây; số liệu RB-1.1 ở `experiments/rule_based_evaluation.md`.
-* **Nhãn dữ liệu:** script trong `phan_tich/` dùng nhãn OpenML gốc, còn code trong `ml/` dùng nhãn đã hiệu chỉnh (Groemping 2019). Vì vậy số trong A.6 và tab đánh giá rule khác số trong `experiments/`; khi trích số cho báo cáo cuối, ưu tiên số chạy bằng code của repo.
+* **Bộ rule:** tài liệu RB-1.1 mô tả đúng code đang chạy (`app/rules/`, `rule_set.json`); số liệu đánh giá lấy từ `experiments/rule_based_evaluation.md`.
+* **Nhãn dữ liệu:** script trong `phan_tich/` dùng nhãn OpenML gốc, còn code trong `ml/` dùng nhãn đã hiệu chỉnh (Groemping 2019). Vì vậy số trong A.6 khác số trong `experiments/`; khi trích số cho báo cáo cuối, ưu tiên số chạy bằng code của repo.
 * **Huấn luyện lại tự động:** mục 3.4 của Phần B (`03_Phan_B_Kien_truc_HLD.pdf`) mô tả luồng GitHub Actions theo lịch → VPS train → so sánh → MLflow → pull request. Thiết kế dùng Airflow ở `docs/superpowers/specs/2026-12-12-automated-training-pipeline-design.md` là hướng nâng cấp.
 
 ## Chạy lại số liệu
