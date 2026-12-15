@@ -7,9 +7,10 @@ from tempfile import TemporaryDirectory
 import joblib
 import matplotlib.pyplot as plt
 
+from ml import tracking
 from ml.balancing import compare_balancing
 from ml.baseline import baseline
-from ml.config import LOAN_INPUTS, OUTPUT, WORKBOOK
+from ml.config import LOAN_INPUTS, OUTPUT, ROOT, WORKBOOK
 from ml.data import inspect_workbook, load_loans
 from ml.data_cleaning import audit_inputs
 from ml.eda import explore
@@ -24,6 +25,8 @@ from ml.tuning import calibrate, tune
 def run(workbook=WORKBOOK, output=OUTPUT, trials=25, export_predictions=False):
     if trials < 1:
         raise ValueError("trials must be positive")
+    if tracking.enabled():
+        tracking.check_connection()
     output = Path(output).resolve()
     raw = load_loans(workbook)
     inspect_workbook(raw, output)
@@ -47,6 +50,10 @@ def run(workbook=WORKBOOK, output=OUTPUT, trials=25, export_predictions=False):
     if export_predictions:
         tables.update(credit_risk_assessment=assessment, worst_errors=worst)
     export_results(output, model, report, X_train, holdout, probabilities, tables)
+    if tracking.enabled():
+        report["mlflow_run_id"] = tracking.log_training(
+            output, report, comparison, model, train, holdout, trials=trials, workbook=workbook
+        )
     return report
 
 
@@ -60,8 +67,11 @@ def main():
     )
     args = parser.parse_args()
     plt.switch_backend("Agg")
+    tracking.load_env_file(ROOT / ".env")  # MLFLOW_TRACKING_* for the optional MLflow record
     report = run(**vars(args))
     print(f"Selected {report['selected_model']} at threshold {report['threshold']:.4f}. Results in {args.output}")
+    if "mlflow_run_id" in report:
+        print(f"MLflow run {report['mlflow_run_id']}, model registered as {tracking.REGISTERED_MODEL}")
 
 
 if __name__ == "__main__":

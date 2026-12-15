@@ -13,3 +13,6 @@ kagglehub==1.0.3
 matplotlib==3.11.2
 xgboost==3.4.1
 python-calamine==0.10.0
+# MLflow client for the optional run record (ml/tracking.py); same version as the server.
+# Not installed in the API image.
+mlflow-skinny==3.18.1

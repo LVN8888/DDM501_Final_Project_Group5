@@ -8,8 +8,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 WORKDIR /srv/credit-api
 
 COPY requirements.txt requirements-ml.txt ./
-# boto3 is only for the R2 registry, which runs outside the image.
-RUN grep -v '^boto3' requirements-ml.txt > /tmp/requirements-serve.txt \
+# boto3 (R2 registry) and mlflow-skinny (training records) are only used outside the image.
+RUN grep -v -E '^(boto3|mlflow-skinny)==' requirements-ml.txt > /tmp/requirements-serve.txt \
     && python -m pip install --no-cache-dir -r requirements.txt -r /tmp/requirements-serve.txt \
     && rm /tmp/requirements-serve.txt
 
