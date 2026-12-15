@@ -1,5 +1,7 @@
 """Step 2 · Load and inspect the workbook."""
 
+from pathlib import Path
+
 import matplotlib.pyplot as plt
 import pandas as pd
 
@@ -7,6 +9,9 @@ from ml.config import LOAN_INPUTS, LOAN_TARGET, WORKBOOK
 
 
 def load_loans(source=WORKBOOK):
+    """The workbook's Loan Dataset sheet, or a canonical .parquet version from the retraining pipeline."""
+    if Path(source).suffix == ".parquet":
+        return pd.read_parquet(source)
     return pd.read_excel(source, sheet_name="Loan Dataset", engine="calamine")
 
 
@@ -40,10 +45,14 @@ def select_fields(raw):
     required = [*LOAN_INPUTS, LOAN_TARGET]
     if absent := set(required).difference(df.columns):
         raise ValueError(f"Missing fields: {absent}")
-    duplicates = df.duplicated()
-    print("Exact repeats beyond the first", duplicates.sum())
-    df = df.loc[~duplicates, required].copy()
-    df.insert(0, "excel_row", df.index + 2)
+    if "excel_row" in df.columns:
+        # Canonical pipeline data: already de-duplicated, keeps its workbook row numbers.
+        df = df[["excel_row", *required]].copy()
+    else:
+        duplicates = df.duplicated()
+        print("Exact repeats beyond the first", duplicates.sum())
+        df = df.loc[~duplicates, required].copy()
+        df.insert(0, "excel_row", df.index + 2)
     df[LOAN_TARGET] = pd.to_numeric(df[LOAN_TARGET], errors="raise")
     print(df[LOAN_TARGET].value_counts(dropna=False))
     if set(df[LOAN_TARGET].dropna().unique()) != {0, 1}:
