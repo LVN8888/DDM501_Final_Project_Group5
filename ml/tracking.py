@@ -62,8 +62,9 @@ def file_sha256(path):
 
 
 def git_commit():
-    if os.environ.get("GITHUB_SHA"):
-        return os.environ["GITHUB_SHA"]
+    for name in ("TRAIN_COMMIT", "GITHUB_SHA"):  # TRAIN_COMMIT: the trainer image has no .git
+        if os.environ.get(name):
+            return os.environ[name]
     try:
         result = subprocess.run(["git", "rev-parse", "HEAD"], cwd=ROOT, capture_output=True, text=True, check=False)
     except OSError:
@@ -76,8 +77,10 @@ def _window(part):
     return str(dates.min().date()), str(dates.max().date())
 
 
-def log_training(output, report, comparison, model, train, holdout, *, trials, workbook):
-    """Log one parent run with a child run per candidate and register the model. Returns the parent run id."""
+def log_training(output, report, comparison, model, train, holdout, *, trials, workbook, tags=None):
+    """Log one parent run with a child run per candidate and register the model. Returns the parent run id.
+
+    ``tags`` (e.g. data_version, batch, trigger from the retraining pipeline) override the default tags."""
     import mlflow
     import mlflow.sklearn
 
@@ -90,9 +93,8 @@ def log_training(output, report, comparison, model, train, holdout, *, trials, w
 
     mlflow.set_experiment(EXPERIMENT)
     with mlflow.start_run(run_name=f"train {commit[:7]}") as run:
-        mlflow.set_tags(
-            {"selected_model": selected, "git_commit": commit, "trigger": os.environ.get("TRAINING_TRIGGER", "manual")}
-        )
+        trigger = os.environ.get("TRAINING_TRIGGER", "manual")
+        mlflow.set_tags({"selected_model": selected, "git_commit": commit, "trigger": trigger, **(tags or {})})
         mlflow.log_params(
             {
                 "trials": trials,

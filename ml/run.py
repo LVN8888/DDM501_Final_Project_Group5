@@ -22,7 +22,7 @@ from ml.split import prepare_loans, split_loans
 from ml.tuning import calibrate, tune
 
 
-def run(workbook=WORKBOOK, output=OUTPUT, trials=25, export_predictions=False):
+def run(workbook=WORKBOOK, output=OUTPUT, trials=25, export_predictions=False, tags=None):
     if trials < 1:
         raise ValueError("trials must be positive")
     if tracking.enabled():
@@ -52,7 +52,7 @@ def run(workbook=WORKBOOK, output=OUTPUT, trials=25, export_predictions=False):
     export_results(output, model, report, X_train, holdout, probabilities, tables)
     if tracking.enabled():
         report["mlflow_run_id"] = tracking.log_training(
-            output, report, comparison, model, train, holdout, trials=trials, workbook=workbook
+            output, report, comparison, model, train, holdout, trials=trials, workbook=workbook, tags=tags
         )
     return report
 
