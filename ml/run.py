@@ -1,44 +1,67 @@
-"""Run the Credit Risk Assessment Sample workflow from Kaggle or a local CSV."""
+"""Run all 12 steps of eda/Credit_Risk_Assessment.ipynb with python -m ml.run."""
 
 import argparse
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import joblib
+import matplotlib.pyplot as plt
 
-from ml.data_cleaning import load_data
-from ml.evaluate import evaluate, write_report
-from ml.feature_engineering import INPUT_COLUMNS
-from ml.train import train
+from ml.balancing import compare_balancing
+from ml.baseline import baseline
+from ml.config import LOAN_INPUTS, OUTPUT, WORKBOOK
+from ml.data import inspect_workbook, load_loans
+from ml.data_cleaning import audit_inputs
+from ml.eda import explore
+from ml.evaluate import evaluate
+from ml.export import export_results
+from ml.feature_engineering import check_features
+from ml.model_build import compare_models
+from ml.split import prepare_loans, split_loans
+from ml.tuning import calibrate, tune
 
 
-def run(csv_path: Path | None, output: Path, jobs: int = 1, export_predictions: bool = False) -> dict:
-    raw = load_data(csv_path)
-    result = train(raw, jobs=jobs, output=output)
-    calibrated = result["model"]
-    report = evaluate(
-        calibrated, result["metadata"], raw, output=output, jobs=jobs, export_predictions=export_predictions
+def run(workbook=WORKBOOK, output=OUTPUT, trials=25, export_predictions=False):
+    if trials < 1:
+        raise ValueError("trials must be positive")
+    output = Path(output).resolve()
+    raw = load_loans(workbook)
+    inspect_workbook(raw, output)
+    train, holdout = split_loans(prepare_loans(raw))
+    del raw
+    X_train, y_train = train[LOAN_INPUTS], train["risk"].to_numpy()
+    explore(X_train, y_train, output)
+    cleaned = audit_inputs(X_train)
+    cv = check_features(X_train, y_train)
+    majority = baseline(X_train, y_train, cv)
+    print(majority)
+    with TemporaryDirectory(prefix="loan_cv_") as folder:
+        pipelines, unweighted = compare_models(X_train, y_train, cv, joblib.Memory(folder, verbose=0))
+        results = [majority, *compare_balancing(pipelines, unweighted, X_train, y_train, cv)]
+        winner, comparison = tune(pipelines, results, X_train, y_train, cv, trials, output)
+        original, model, threshold, cost_threshold, costs = calibrate(pipelines[winner["Model"]], X_train, y_train, cv)
+    report, evaluation, assessment, worst, probabilities = evaluate(
+        holdout, cleaned, original, model, winner, threshold, cost_threshold, output
     )
-    write_report(report, output)
-    threshold = report["threshold"]
-    joblib.dump(
-        {"model": calibrated, "threshold": threshold, "features": list(INPUT_COLUMNS)},
-        output / "german_credit_risk_model.joblib",
-    )
+    tables = dict(model_comparison=comparison, evaluation=evaluation, validation_costs=costs)
+    if export_predictions:
+        tables.update(credit_risk_assessment=assessment, worst_errors=worst)
+    export_results(output, model, report, X_train, holdout, probabilities, tables)
     return report
 
 
-def main() -> None:
+def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--csv", type=Path, help="Use a local CSV instead of downloading it from Kaggle")
-    parser.add_argument("--output", type=Path, default=Path("reports/sample"), help="Output directory")
-    parser.add_argument("--jobs", type=int, default=1, help="Parallel workers (-1 uses all CPUs)")
-    parser.add_argument("--export-predictions", action="store_true", help="Save per-row holdout predictions")
+    parser.add_argument("--workbook", type=Path, default=WORKBOOK)
+    parser.add_argument("--output", type=Path, default=OUTPUT)
+    parser.add_argument("--trials", type=int, default=25)
+    parser.add_argument(
+        "--export-predictions", action="store_true", help="Include row-level assessments and worst errors"
+    )
     args = parser.parse_args()
-    if args.jobs == 0:
-        parser.error("--jobs must be nonzero")
-    report = run(args.csv, args.output, args.jobs, args.export_predictions)
-    print(f"Selected {report['selected_model']} at threshold {report['threshold']:.2f}")
-    print(f"Wrote sample model and reports to {args.output}")
+    plt.switch_backend("Agg")
+    report = run(**vars(args))
+    print(f"Selected {report['selected_model']} at threshold {report['threshold']:.4f}. Results in {args.output}")
 
 
 if __name__ == "__main__":
