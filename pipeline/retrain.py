@@ -1,6 +1,7 @@
 """One retraining run: release, ingest, train, compare with the champion, propose the winner.
 
 python -m pipeline.retrain [--release-next] [--result result.json]
+python -m pipeline.retrain --scan-only [--release-next]    # is there work? prints work=true|false
 Exit code 0, or 2 when the batch was rejected or the run failed. See the design in
 docs/superpowers/specs/2026-12-16-investor-retraining-design.md, section 4.
 """
@@ -62,12 +63,26 @@ def empty_result() -> dict:
 
 def release_next(store: Store) -> str | None:
     """Copy the oldest source month that is not yet processed or landing into landing/."""
-    done = {_month(key) for prefix in (PROCESSED, LANDING) for key in store.list(prefix)}
     for key in store.list(SOURCE):
-        if _month(key) not in done:
+        if _month(key) in unreleased(store):
             store.put_bytes(f"{LANDING}{Path(key).name}", store.get_bytes(key), overwrite=True)
             return _month(key)
     return None
+
+
+def unreleased(store: Store) -> list[str]:
+    done = {_month(key) for prefix in (PROCESSED, LANDING) for key in store.list(prefix)}
+    return [_month(key) for key in store.list(SOURCE) if _month(key) not in done]
+
+
+def scan(store: Store, *, release_next: bool = False) -> dict:
+    """Read-only: is there a batch waiting, a release asked for, or no champion yet (bootstrap training)?"""
+    import mlflow
+
+    landing = [_month(key) for key in store.list(LANDING) if key.endswith(".parquet")]
+    champion = champion_version(mlflow.MlflowClient()) is not None
+    work = bool(landing) or release_next or not champion
+    return {"work": work, "landing": landing, "unreleased": unreleased(store), "champion": champion}
 
 
 def champion_version(client):
@@ -213,7 +228,16 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--release-next", action="store_true", help="release the next held-back month first")
     parser.add_argument("--result", type=Path, default=Path("result.json"))
+    parser.add_argument("--scan-only", action="store_true", help="only report whether there is work (GitHub output)")
     args = parser.parse_args(argv)
+    if args.scan_only:
+        tracking.load_env_file(ROOT / ".env")
+        found = scan(R2Store(dict(os.environ)), release_next=args.release_next)
+        print(json.dumps(found))
+        if os.environ.get("GITHUB_OUTPUT"):
+            with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as handle:
+                handle.write(f"work={str(found['work']).lower()}\n")
+        return 0
     import matplotlib.pyplot as plt
 
     plt.switch_backend("Agg")

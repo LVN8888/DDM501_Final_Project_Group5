@@ -185,6 +185,33 @@ class RetrainTests(unittest.TestCase):
         self.assertEqual(latest_version(self.store), 1)
         self.assertTrue(self.store.exists(f"{P}landing/2025-06.parquet"))
 
+    def test_scan_reports_whether_there_is_work(self):
+        from pipeline.retrain import scan
+
+        self.assertTrue(scan(self.store)["work"])  # no champion yet: bootstrap training
+        self.fake_champion()
+        self.assertEqual(scan(self.store)["work"], False)
+        self.assertTrue(scan(self.store, release_next=True)["work"])
+        self.land("2025-06")
+        found = scan(self.store)
+        self.assertTrue(found["work"])
+        self.assertEqual(found["landing"], ["2025-06"])
+        self.assertEqual(found["unreleased"], ["2025-07", "2025-08", "2025-09", "2025-10"])
+        self.assertTrue(found["champion"])
+
+    def test_scan_only_cli_writes_github_output(self):
+        from pipeline import retrain as module
+
+        self.fake_champion()
+        output = Path(self.folder.name) / "github_output"
+        with (
+            patch.object(module, "R2Store", return_value=self.store),
+            patch.dict(os.environ, {"GITHUB_OUTPUT": str(output)}),
+        ):
+            self.assertEqual(module.main(["--scan-only"]), 0)
+        self.assertEqual(output.read_text(), "work=false\n")
+        self.assertEqual(self.store.list(f"{P}landing/"), [])  # scanning never releases or trains
+
     def test_cli_exit_code_and_result_file(self):
         from pipeline import retrain as module
 

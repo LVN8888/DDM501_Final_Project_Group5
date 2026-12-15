@@ -57,3 +57,33 @@ python -c "import ssl,certifi,pathlib; p=pathlib.Path.home()/'.certs'/'python-ca
 
 The workbook and row-level predictions are never uploaded. Without `MLFLOW_TRACKING_URI` the run
 is unchanged and nothing is sent.
+
+## Retraining pipeline (`pipeline/`)
+
+The same 12 steps run unattended on the server when a new month of matured loans arrives
+(`.github/workflows/retrain.yml`, see the main README). Data lives in R2 under
+`pipeline/investor/`, never in git:
+
+| Key | Content |
+|---|---|
+| `datasets/v<N>/loans.parquet`, `dataset.json` | canonical rows (`select_fields` output with `excel_row`), never overwritten; parent, row counts, issue dates, batches, sha256 |
+| `source/<YYYY-MM>.parquet` | labeled months held back at bootstrap, released one at a time |
+| `landing/`, `processed/`, `rejected/<month>/` | a batch waiting, ingested, or refused with `reason.json` |
+| `models/<version>/investor_credit_risk.joblib` | each winning bundle |
+
+**Bootstrap, once**, on a machine with the workbook and an R2 token with write access in `.env`:
+
+```bash
+python -m pipeline.bootstrap --workbook data/loan_dataset_investor.xlsx
+```
+
+It writes v1 (every loan issued before 2025-06-01) and the labeled months June to October 2025 to
+`source/`, drops later (unlabeled) loans, and refuses to run twice.
+
+**One run** (`python -m pipeline.retrain [--release-next]`): release the next month if asked,
+check the oldest batch in `landing/` (columns, one calendar month newer than the data, outcome 0 or
+1 with both present, at least 100 rows, `excel_row` new and unique), write the next data version,
+train with `ml.run` (tags `data_version`, `batch`, `trigger`), score the new model and
+`@champion` with `pipeline.compare.score` on the same holdout, and promote when the cost is at
+least 1% lower and AP at most 0.01 lower. It writes `result.json` and pushes metrics to the
+Pushgateway even when it fails. `--scan-only` only reports whether there is work.

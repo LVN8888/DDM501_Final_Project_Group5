@@ -1,0 +1,176 @@
+name: Retrain the investor model
+
+# Every day at 05:00 Vietnam time (22:00 UTC), or by hand. Scans R2 for a new month of loans; if
+# there is work, runs the trainer job on the server (docker compose, profile jobs), and when the
+# challenger wins, opens a pull request that changes models/investor/manifest.json. A person merges
+# it; CI then sets the MLflow alias @champion. Design: docs/superpowers/specs/2026-12-16-investor-retraining-design.md
+on:
+  schedule:
+    - cron: '0 22 * * *'
+  workflow_dispatch:
+    inputs:
+      release_next:
+        description: Release the next held-back month into landing/ first (demo)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: retrain
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  scan:
+    name: Look for work in R2
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      work: ${{ steps.scan.outputs.work }}
+    steps:
+      - uses: actions/checkout@v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6.3.0
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: requirements-ml.txt
+      - name: Scan landing/, source/ and the @champion alias
+        id: scan
+        env:
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          MLFLOW_TRACKING_URI: ${{ secrets.MLFLOW_TRACKING_URI }}
+          MLFLOW_TRACKING_USERNAME: ${{ secrets.MLFLOW_TRACKING_USERNAME }}
+          MLFLOW_TRACKING_PASSWORD: ${{ secrets.MLFLOW_TRACKING_PASSWORD }}
+          RELEASE_NEXT: ${{ inputs.release_next || false }}
+        run: |
+          python -m pip install -r requirements-ml.txt
+          args=(--scan-only)
+          if [ "$RELEASE_NEXT" = true ]; then args+=(--release-next); fi
+          python -m pipeline.retrain "${args[@]}"
+
+  train:
+    name: Train on the server
+    needs: scan
+    if: needs.scan.outputs.work == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    environment: production  # holds the DEPLOY_* secrets
+    outputs:
+      status: ${{ steps.result.outputs.status }}
+    steps:
+      - name: Load the deploy key
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+        run: |
+          for name in DEPLOY_SSH_KEY DEPLOY_KNOWN_HOSTS DEPLOY_HOST DEPLOY_USER; do
+            if [ -z "${!name}" ]; then
+              echo "::error::secret $name is not set in the production environment"
+              exit 1
+            fi
+          done
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          {
+            echo "Host server"
+            echo "  HostName $DEPLOY_HOST"
+            echo "  User $DEPLOY_USER"
+            echo "  IdentityFile ~/.ssh/deploy_key"
+            echo "  IdentitiesOnly yes"
+            echo "  StrictHostKeyChecking yes"
+            echo "  BatchMode yes"
+            echo "  ConnectTimeout 20"
+            echo "  ServerAliveInterval 60"
+          } > ~/.ssh/config
+          chmod 600 ~/.ssh/config
+          ssh server true
+
+      - name: Run the trainer job (release, ingest, train, compare)
+        env:
+          RELEASE_NEXT: ${{ inputs.release_next || false }}
+        run: |
+          flag=""
+          if [ "$RELEASE_NEXT" = true ]; then flag="--release-next"; fi
+          set +e
+          # shellcheck disable=SC2029  # $flag is expanded here on purpose
+          ssh server "set -e
+            install -d -m 0777 /tmp/credit-risk-retrain
+            rm -f /tmp/credit-risk-retrain/result.json
+            cd ~/credit-risk/current/deploy
+            TRAIN_COMMIT=\$(basename \"\$(readlink -f ~/credit-risk/current)\") \
+              docker compose --project-name credit-risk --env-file ~/credit-risk/shared/.env --profile jobs \
+              run --rm trainer nice -n 10 python -m pipeline.retrain --result /out/result.json $flag"
+          echo "TRAINER_EXIT=$?" >> "$GITHUB_ENV"
+          set -e
+          scp server:/tmp/credit-risk-retrain/result.json result.json
+
+      - name: Read the result
+        id: result
+        run: |
+          status="$(jq -r '.status' result.json)"
+          echo "status=$status" >> "$GITHUB_OUTPUT"
+          {
+            echo "### Retraining: \`$status\`"
+            echo
+            echo '```json'
+            jq '{status, version, data_version, batch, trigger, decision, metrics, error}' result.json
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4.6.2
+        with:
+          name: retrain-result
+          path: result.json
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Fail on a rejected batch or a failed run
+        run: |
+          if [ "$TRAINER_EXIT" != 0 ]; then
+            echo "::error::trainer exited $TRAINER_EXIT: $(jq -r '.status + " " + (.error // "")' result.json)"
+            exit 1
+          fi
+
+      - name: Remove the deploy key
+        if: always()
+        run: rm -f ~/.ssh/deploy_key
+
+  promote:
+    name: Open the promotion pull request
+    needs: train
+    if: needs.train.outputs.status == 'promote'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6.3.0
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: requirements-ml.txt
+      - uses: actions/download-artifact@v4.3.0
+        with:
+          name: retrain-result
+      - name: Commit models/investor/manifest.json on a branch and open the PR
+        env:
+          PIPELINE_PR_TOKEN: ${{ secrets.PIPELINE_PR_TOKEN }}
+          MLFLOW_PUBLIC_URL: ${{ vars.MLFLOW_PUBLIC_URL || secrets.MLFLOW_TRACKING_URI }}
+        run: |
+          python -m pip install -r requirements-ml.txt
+          python -m pipeline.promote --result result.json
