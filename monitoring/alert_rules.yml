@@ -65,3 +65,16 @@ groups:
             credit_model_active{job="credit-api"} == 1
         annotations:
           summary: 'Approval rate deviated by more than 15 percentage points from training for model {{ $labels.model_version }} on {{ $labels.instance }}.'
+
+  - name: credit-retraining
+    rules:
+      # The retraining job (pipeline/retrain.py) pushes to the Pushgateway on every run; only
+      # no_batch, already_ingested, promote and keep_champion refresh the success timestamp.
+      - alert: CreditRetrainStale
+        expr: |
+          time() - max by (job) (retrain_last_success_timestamp_seconds{job="investor_retrain"}) > 2 * 86400
+          or
+          absent_over_time(retrain_last_success_timestamp_seconds{job="investor_retrain"}[2d])
+        for: 10m
+        annotations:
+          summary: 'No investor retraining run has succeeded for two days.'

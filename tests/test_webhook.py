@@ -75,6 +75,17 @@ class ZaloWebhookTests(unittest.TestCase):
                     self.assertEqual(json.loads(request.data)["text"], f"[{alertname}] {text} (127.0.0.1:8000)")
         self.assertEqual(self.urlopen.call_count, 6)
 
+    def test_retraining_stale_sends_both_states(self) -> None:
+        for state, text in (
+            ("firing", "Huấn luyện lại mô hình investor không thành công trong 2 ngày"),
+            ("resolved", "Huấn luyện lại mô hình investor đã chạy thành công trở lại"),
+        ):
+            with self.subTest(state=state):
+                self.urlopen.return_value = io.BytesIO(b'{"ok": true}')
+                receive_alerts(notification((state, "CreditRetrainStale")))
+                text_sent = json.loads(self.urlopen.call_args.args[0].data)["text"]
+                self.assertTrue(text_sent.startswith(f"[CreditRetrainStale] {text}"), text_sent)
+
     def test_local_api_down_messages_can_be_silenced_with_an_external_monitor(self) -> None:
         with patch.dict("os.environ", {"ZALO_API_DOWN_ENABLED": "false"}):
             receive_alerts(notification(("firing", "CreditAPIDown"), ("resolved", "CreditAPIDown")))
