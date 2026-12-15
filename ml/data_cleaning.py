@@ -1,58 +1,60 @@
-"""Load and clean the German Credit CSV used by the sample notebook."""
+"""Step 5 · Clean inputs consistently."""
 
-import hashlib
-from pathlib import Path
-
+import numpy as np
 import pandas as pd
+from sklearn.base import BaseEstimator, TransformerMixin
+from sklearn.impute import KNNImputer
 
-NUMERIC_COLUMNS = ("age", "credit_amount", "duration")
-CATEGORICAL_COLUMNS = ("sex", "job", "housing", "saving_accounts", "checking_account", "purpose")
-ACCOUNT_COLUMNS = ("saving_accounts", "checking_account")
-TARGET = "risk"
-KAGGLE_DATASET = "kabure/german-credit-data-with-risk"
-SAMPLE_CSV = "german_credit_data.csv"
+from ml.split import prepare_loans as prepare_loans
 
 
-def load_data(csv_path: Path | None = None) -> pd.DataFrame:
-    """Read a local CSV or fetch the sample CSV through KaggleHub."""
-    if csv_path is None:
-        import kagglehub
+class FoldKNNImputer(TransformerMixin, BaseEstimator):
+    """Limit the donor pool without discarding any rows from model training."""
 
-        csv_path = Path(kagglehub.dataset_download(KAGGLE_DATASET, path=SAMPLE_CSV))
-    return pd.read_csv(csv_path).drop(columns="Unnamed: 0", errors="ignore")
+    def __init__(self, max_donors=None, random_state=42):
+        self.max_donors = max_donors
+        self.random_state = random_state
 
+    def fit(self, X, y=None):
+        donors = np.asarray(X)
+        if self.max_donors is not None and len(donors) > self.max_donors:
+            rng = np.random.default_rng(self.random_state)
+            donors = donors[rng.choice(len(donors), self.max_donors, replace=False)]
+        self.imputer_ = KNNImputer(n_neighbors=5, weights="distance", keep_empty_features=True)
+        self.imputer_.fit(donors)
+        return self
 
-def clean_data(raw: pd.DataFrame) -> pd.DataFrame:
-    """Normalize headers, validate the sample schema, and encode bad credit as 1."""
-    frame = raw.copy()
-    frame.columns = frame.columns.str.strip().str.lower().str.replace(r"\s+", "_", regex=True)
-    columns = [*NUMERIC_COLUMNS, *CATEGORICAL_COLUMNS, TARGET]
-    if frame.columns.duplicated().any():
-        raise ValueError("Column names must be unique after normalization.")
-    missing = sorted(set(columns) - set(frame.columns))
-    if missing:
-        raise ValueError(f"Sample CSV is missing columns: {', '.join(missing)}")
-    frame = frame[columns].copy()
-    labels = frame[TARGET].astype("str").str.strip().str.lower().map({"good": 0, "bad": 1})
-    if labels.isna().any() or labels.nunique() != 2:
-        raise ValueError("Risk must contain both good and bad labels, with no other or missing values.")
-    frame[TARGET] = labels.astype(int)
-    for column in NUMERIC_COLUMNS:
-        frame[column] = pd.to_numeric(frame[column], errors="raise")
-    for column in CATEGORICAL_COLUMNS:
-        frame[column] = frame[column].astype("str").str.strip().replace("", float("nan"))
-    for column in ACCOUNT_COLUMNS:
-        frame[column] = frame[column].fillna("unknown")
-    return frame
+    def transform(self, X):
+        return self.imputer_.transform(X)
 
 
-def prepare_data(raw: pd.DataFrame) -> pd.DataFrame:
-    """Keep sensitive attributes for the fairness report only."""
-    data = clean_data(raw)
-    data["age_group"] = pd.cut(data["age"], bins=[0, 24, 200], labels=["<25", ">=25"]).astype(str)
-    return data
+RATINGS = ["AA", "A", "B", "C", "D", "E", "F", "G", "HR"]
 
 
-def fingerprint(data: pd.DataFrame) -> str:
-    rows = data.sort_index().to_csv(index=True, lineterminator="\n")
-    return hashlib.sha256(rows.encode("utf-8")).hexdigest()
+def clean(x):
+    x = x.copy()
+    for c in ["issued_amount", "initial_loan_duration", "combined_income", "initial_interest_rate"]:
+        x[c] = pd.to_numeric(x[c], errors="raise").astype(float).replace([np.inf, -np.inf], np.nan)
+    for c in ["issued_amount", "initial_loan_duration"]:
+        x[c] = x[c].where(x[c] > 0)
+    x["combined_income"] = x.combined_income.where(x.combined_income >= 0)
+    for c in ["customer_risk_rating", "country"]:
+        v = x[c].astype("string").str.strip().str.upper()
+        valid = v.isin(RATINGS) if c == "customer_risk_rating" else ~v.isin(["", "NULL", "UNKNOWN"])
+        x[c] = v.astype(object).where(v.notna() & valid, np.nan)
+    return x
+
+
+def audit_inputs(X_train):
+    cleaned = clean(X_train)
+    audit = pd.DataFrame(
+        {
+            "distinct": cleaned.nunique(),
+            "missing_fraction": cleaned.isna().mean(),
+            "newly_missing": cleaned.isna().sum() - X_train.isna().sum(),
+        }
+    )
+    print(audit)
+    if (audit.distinct < 2).any() or (audit.missing_fraction > 0.5).any():
+        raise ValueError("Review constant or mostly missing inputs before fitting.")
+    return cleaned

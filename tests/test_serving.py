@@ -11,11 +11,11 @@ from unittest.mock import patch
 HAS_ML = all(importlib.util.find_spec(name) for name in ("numpy", "pandas", "sklearn", "joblib"))
 
 if HAS_ML:
+    from ml.train import save, train
     from prometheus_client.parser import text_string_to_metric_families
 
     from app.main import app, get_prediction_service
     from app.service import PredictionService, TrainedModel, baseline_path, create_model, load_baseline
-    from ml.train import save, train
     from tests.test_api import request
     from tests.test_ml import FAST, synthetic
 

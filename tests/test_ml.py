@@ -13,6 +13,9 @@ HAS_API = importlib.util.find_spec("pydantic") is not None and importlib.util.fi
 if HAS_ML:
     import numpy as np
     import pandas as pd
+    from ml.features import MODEL_COLUMNS, prepare_features
+    from ml.metrics import THRESHOLD_GRID, best_threshold, business_cost, group_fairness
+    from ml.train import save, train
 
     from ml.config import Settings
     from ml.data import (
@@ -25,9 +28,6 @@ if HAS_ML:
         validate,
     )
     from ml.evaluate import EvaluationError, evaluate, load_model, to_markdown
-    from ml.features import MODEL_COLUMNS, prepare_features
-    from ml.metrics import THRESHOLD_GRID, best_threshold, business_cost, group_fairness
-    from ml.train import save, train
 
     FAST = Settings(cv_splits=3, cv_repeats=1, rf_params={"n_estimators": 40, "max_depth": 4})
 

@@ -6,10 +6,11 @@ import sys
 from dataclasses import replace
 from itertools import product
 
+from ml.train import train
+
 from ml.config import Settings
 from ml.data import load_german_credit
 from ml.evaluate import evaluate
-from ml.train import train
 
 BASELINE = (8, 1)
 GRID = tuple(product((4, 6, 8), (1, 3, 5)))

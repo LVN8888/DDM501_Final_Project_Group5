@@ -1,34 +1,24 @@
-"""Build the notebook's model candidates and compare them on training folds."""
+"""Step 8 · Compare candidate models."""
 
-import pandas as pd
-from imblearn.over_sampling import SMOTENC
-from imblearn.pipeline import Pipeline
-from sklearn.ensemble import RandomForestClassifier
+from sklearn.ensemble import HistGradientBoostingClassifier, RandomForestClassifier
 from sklearn.linear_model import LogisticRegression
-from sklearn.metrics import make_scorer, precision_score
-from sklearn.model_selection import cross_validate
-from sklearn.preprocessing import FunctionTransformer
 from xgboost import XGBClassifier
 
-from ml.feature_engineering import add_features
-from ml.preprocessing import SMOTE_CATEGORIES, build_encoder, build_preprocessor
-from ml.split import SEED, SMOTE_NEIGHBORS, validation_folds
-
-SCORING = {
-    "accuracy": "accuracy",
-    "precision": make_scorer(precision_score, zero_division=0),
-    "recall": "recall",
-    "f1": "f1",
-    "roc_auc": "roc_auc",
-    "average_precision": "average_precision",
-}
+from ml.baseline import evaluate_cv
+from ml.config import SEED
+from ml.feature_engineering import candidate
 
 
-def build_models() -> dict[str, Pipeline]:
-    estimators = {
-        "Logistic Regression": LogisticRegression(max_iter=1000, random_state=SEED),
-        "Random Forest": RandomForestClassifier(n_estimators=200, max_depth=5, random_state=SEED),
-        "XGBoost": XGBClassifier(
+def compare_models(X_train, y_train, cv, cache):
+    pipelines = {}
+    pipelines["Logistic"] = candidate(LogisticRegression(max_iter=1000, random_state=SEED), cache)
+    pipelines["Boosting"] = candidate(HistGradientBoostingClassifier(early_stopping=False, random_state=SEED), cache)
+    pipelines["Random Forest"] = candidate(
+        RandomForestClassifier(n_estimators=200, max_depth=5, random_state=SEED, n_jobs=2), cache
+    )
+    pipelines["XGBoost"] = candidate(
+        XGBClassifier(
+            n_jobs=2,
             n_estimators=150,
             max_depth=3,
             learning_rate=0.05,
@@ -36,35 +26,9 @@ def build_models() -> dict[str, Pipeline]:
             colsample_bytree=0.8,
             eval_metric="logloss",
             random_state=SEED,
-            n_jobs=1,
         ),
-    }
-    return {
-        name: Pipeline(
-            [
-                ("features", FunctionTransformer(add_features)),
-                ("preprocessor", build_preprocessor()),
-                (
-                    "smotenc",
-                    SMOTENC(categorical_features=SMOTE_CATEGORIES, k_neighbors=SMOTE_NEIGHBORS, random_state=SEED),
-                ),
-                ("encoder", build_encoder()),
-                ("model", estimator),
-            ]
-        )
-        for name, estimator in estimators.items()
-    }
+        cache,
+    )
 
-
-def compare_models(models: dict[str, Pipeline], X: pd.DataFrame, y: pd.Series, jobs: int) -> pd.DataFrame:
-    results = []
-    for name, model in models.items():
-        scores = cross_validate(model, X, y, scoring=SCORING, cv=validation_folds(), n_jobs=jobs, error_score="raise")
-        results.append(
-            {
-                "model": name,
-                **{metric: scores[f"test_{metric}"].mean() for metric in SCORING},
-                "roc_auc_std": scores["test_roc_auc"].std(),
-            }
-        )
-    return pd.DataFrame(results).sort_values("roc_auc", ascending=False, kind="stable")
+    results = [evaluate_cv(name, model, X_train, y_train, cv) for name, model in pipelines.items()]
+    return pipelines, results
