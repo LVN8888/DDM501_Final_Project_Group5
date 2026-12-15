@@ -1,5 +1,6 @@
 import argparse
 import json
+import sys
 from datetime import date
 from hashlib import sha256
 from pathlib import Path
@@ -7,6 +8,7 @@ from pathlib import Path
 import joblib
 import matplotlib
 import numpy as np
+import pandas as pd
 import polars as pl
 from catboost import CatBoostClassifier
 from scipy.special import logit
@@ -18,10 +20,15 @@ from threadpoolctl import threadpool_limits
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
+REPOSITORY_ROOT = Path(__file__).resolve().parents[3]
+if str(REPOSITORY_ROOT) not in sys.path:
+    sys.path.insert(1, str(REPOSITORY_ROOT))
+
 from compare_catboost import cat_pool, classifier
 from compare_lightgbm import verify_prior
 from compare_origination_features import RATING
 from compare_xgboost import prepare_data
+from ml.bondora_pipeline import BondoraPredictionPipeline, build_calibration_specs
 from retune_rating_xgb import INPUTS, TUNE_FOLDS
 from train_personal import DATE, PERIODS, TARGET, get_cohort
 
@@ -243,16 +250,22 @@ def main():
     source_model = args.model_dir / "bondora_catboost_rating.cbm"
     model = CatBoostClassifier()
     model.load_model(str(source_model))
+    calibration_bundle = {
+        "features": list(INPUTS),
+        "rating_column": RATING,
+        "ratings": build_calibration_specs(fitted),
+        "fit_period": "out-of-fold predictions from January-May 2024",
+        "selection_period": "April-May 2024",
+        "selection_metric": "Brier score, then log loss, then simpler method on ties",
+    }
+    pipeline = BondoraPredictionPipeline(model, calibration_bundle)
+    test_features = pd.DataFrame(test.select(INPUTS).to_dict(as_series=False))
     with threadpool_limits(limits=4):
-        raw = model.predict_proba(cat_pool(test, with_labels=False), thread_count=4)[:, 1]
+        test_predictions = pipeline.predict_probabilities(test_features)
+    raw = test_predictions["raw_pd12"].to_numpy()
+    adjusted = test_predictions["calibrated_pd12"].to_numpy()
     labels = test[TARGET].to_numpy().astype(int)
     ratings = test[RATING].to_numpy()
-    adjusted = raw.copy()
-    for rating, (method, adjuster) in fitted.items():
-        mask = ratings == rating
-        if mask.any():
-            adjusted[mask] = apply_adjuster(method, adjuster, raw[mask])
-
     overall_rows = [
         metric_row("CatBoost gốc", labels, raw),
         metric_row("Hiệu chỉnh theo rating", labels, adjusted),
@@ -313,6 +326,10 @@ def main():
     pl.DataFrame(bins).write_csv(output / "test_reliability_bins.csv")
     plot_results(group_results, bins, output / "ratingwise_calibration_comparison.png")
     joblib.dump(fitted, output / "ratingwise_calibrators.joblib", compress=3)
+    calibrator_path = output / "ratingwise_calibrators.json"
+    calibrator_path.write_text(
+        json.dumps(calibration_bundle, indent=2) + "\n", encoding="utf-8"
+    )
     manifest = {
         "analysis": "rating_specific_probability_calibration",
         "state": "evaluation_only",
@@ -320,9 +337,12 @@ def main():
         "target": TARGET,
         "test_rows_sha256": test_hash,
         "model_sha256": sha256(source_model.read_bytes()).hexdigest(),
+        "calibrator_artifact": calibrator_path.name,
+        "calibrator_sha256": sha256(calibrator_path.read_bytes()).hexdigest(),
         "validation_method_selection": "April-May 2024; calibration fits trained on out-of-fold January-March 2024 predictions",
         "refit_after_selection": "January-May 2024 out-of-fold predictions",
         "candidates_per_rating": ["Raw CatBoost", "Sigmoid", "Isotonic"],
+        "prediction_pipeline": "ml.bondora_pipeline.BondoraPredictionPipeline",
         "selection_metric": "Brier score, then log loss, then simpler method on ties",
         "test_period": ["2025-07-01", "2025-10-01"],
         "bootstrap_replicates": BOOTSTRAP,

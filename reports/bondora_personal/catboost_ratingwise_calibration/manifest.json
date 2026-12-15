@@ -11,6 +11,8 @@
   "target": "has_default_within_12_months",
   "test_rows_sha256": "d87f66af674747e4dc4e8e4fc83de5b82d56c3dfe54528ac87cd3281490412a3",
   "model_sha256": "cb1b90f29d516205cff572d93e784429f47519d9eabadd5071baa9d5c2880220",
+  "calibrator_artifact": "ratingwise_calibrators.json",
+  "calibrator_sha256": "7bb97a2cc3da73138fe082ac1521492379573699d398af54cc6bed1845f94575",
   "validation_method_selection": "April-May 2024; calibration fits trained on out-of-fold January-March 2024 predictions",
   "refit_after_selection": "January-May 2024 out-of-fold predictions",
   "candidates_per_rating": [
@@ -18,6 +20,7 @@
     "Sigmoid",
     "Isotonic"
   ],
+  "prediction_pipeline": "ml.bondora_pipeline.BondoraPredictionPipeline",
   "selection_metric": "Brier score, then log loss, then simpler method on ties",
   "test_period": [
     "2025-07-01",

@@ -4,12 +4,15 @@
 
 Chẩn đoán trước cho thấy PD của CatBoost gốc thấp hơn tỷ lệ vỡ nợ quan sát ở G tới 13,79 điểm phần trăm. Lượt này kiểm tra xem một ánh xạ xác suất riêng theo từng rating có khắc phục được phần lệch đó hay không, đồng thời giữ nguyên quy trình đánh giá Credit Risk Assessment của Topic 4.
 
+Tích hợp vào pipeline dự đoán để cùng một đường chạy luôn áp dụng đúng cách hiệu chỉnh đã chọn khi nhận khoản vay mới. Nếu phép hiệu chỉnh chỉ nằm trong mã đánh giá offline, dự đoán vận hành có thể tiếp tục trả PD CatBoost gốc và bỏ qua điều chỉnh theo rating. Pipeline giữ cả PD gốc và PD hiệu chỉnh để có thể kiểm tra chênh lệch.
+
 ## Chọn cách hiệu chỉnh
 
 - Tạo dự đoán CatBoost ngoài kỳ fit theo hai fold thời gian đã dùng trước đó. Dự đoán tháng 1–3/2024 dùng để fit ứng viên. Tháng 4–5/2024 dùng riêng để chọn cho từng rating giữa CatBoost gốc, Sigmoid và Isotonic.
 - Chọn theo Brier thấp nhất trên validation. Khi hòa, dùng log loss rồi ưu tiên cách đơn giản hơn. Sau khi chọn, fit lại phương pháp đã chọn trên dự đoán ngoài kỳ fit tháng 1–5/2024.
 - Không dùng tháng 6/2024 hay tập test để chọn phương pháp. Không chọn lại ngưỡng review trong lượt này.
 - Rating A, B, E và F giữ xác suất gốc vì hai cách hiệu chỉnh không tốt hơn trên validation. AA, C, D và G chọn Sigmoid. Isotonic không được chọn cho rating nào.
+- Trong dự đoán, áp dụng map Sigmoid đã lưu cho AA, C, D và G. Các nhóm A, B, E, F và rating không có map dùng PD CatBoost gốc. Calibration JSON lưu hệ số, không phụ thuộc pickle của scikit-learn.
 
 | Rating | Số khoản validation | Phương pháp chọn | Brier gốc | Brier chọn |
 |---|---:|---|---:|---:|
@@ -66,5 +69,19 @@ Kết quả trả lời câu hỏi offline về PD12 của các khoản Bondora 
 - [Reliability bins](test_reliability_bins.csv)
 - [Manifest và hash](manifest.json)
 - [Bộ hiệu chỉnh đã fit](ratingwise_calibrators.joblib)
+- [Calibration map dùng trực tiếp trong pipeline](ratingwise_calibrators.json)
 - [Script tái lập](run_ratingwise_calibration.py)
+- [Module dự đoán Bondora](../../../../ml/bondora_pipeline.py)
 - [Nhật ký thí nghiệm Bondora](../experiment_notes.md)
+
+## Chạy dự đoán
+
+Cài dependencies ML từ `requirements-ml.txt`, sau đó truyền CSV có năm biến đầu vào, model CatBoost gốc và calibration JSON:
+
+```powershell
+python -m ml.bondora_pipeline input.csv output.csv `
+  --model reports/bondora_personal/catboost_rating_comparison/bondora_catboost_rating.cbm `
+  --calibration reports/bondora_personal/catboost_ratingwise_calibration/ratingwise_calibrators.json
+```
+
+CSV đầu ra giữ các cột đầu vào và thêm `raw_pd12`, `calibrated_pd12`, `calibration_method`.
