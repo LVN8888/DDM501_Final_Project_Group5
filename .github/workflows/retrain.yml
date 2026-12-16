@@ -125,8 +125,10 @@ jobs:
           ssh server "set -e
             install -d -m 0777 /tmp/credit-risk-retrain
             rm -f /tmp/credit-risk-retrain/result.json
-            cd ~/credit-risk/current/deploy
-            TRAIN_COMMIT=\$(basename \"\$(readlink -f ~/credit-risk/current)\") \
+            # ~/credit-risk/pipeline: the release whose retraining stack is live (deploy/remote-deploy.sh).
+            [ -d ~/credit-risk/pipeline/deploy ] || { echo 'error: no retraining stack deployed yet (~/credit-risk/pipeline)' >&2; exit 1; }
+            cd ~/credit-risk/pipeline/deploy
+            TRAIN_COMMIT=\$(basename \"\$(readlink -f ~/credit-risk/pipeline)\") \
               docker compose --project-name credit-risk --env-file ~/credit-risk/shared/.env --profile jobs \
               run --rm trainer nice -n 10 python -m pipeline.retrain --result /out/result.json $flag"
           echo "TRAINER_EXIT=$?" >> "$GITHUB_ENV"

@@ -1,5 +1,8 @@
 """Champion vs challenger: one scoring function, one decision rule."""
 
+import tests.requires_ml  # noqa: F401  (skips this module when requirements-ml.txt is missing)
+
+# isort: split
 import tempfile
 import unittest
 from pathlib import Path

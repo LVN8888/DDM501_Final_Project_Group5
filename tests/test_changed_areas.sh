@@ -26,6 +26,19 @@ expect "models/manifest.json" ml_tests=true investor_model=false image=true
 expect "README.md" api_tests=false ml_tests=false pipeline=false pipeline_tests=false investor_model=false deploy=false
 expect ".github/workflows/retrain.yml" pipeline=true pipeline_tests=true deploy=false
 expect ".github/scripts/changed-areas.sh" investor_model=true pipeline_tests=true
+# deploy_pipeline: what the retraining stack on the server runs (trainer, MLflow, Pushgateway, monitoring)
+expect "pipeline/retrain.py" deploy_pipeline=true
+expect "ml/run.py" deploy_pipeline=true
+expect "monitoring/alert_rules.yml" deploy_pipeline=true
+expect "deploy/remote-deploy.sh" deploy_pipeline=true
+expect "app/main.py" deploy_pipeline=false deploy=true
+expect "credit_risk_ui.py" deploy_pipeline=false
+expect ".github/workflows/retrain.yml" deploy_pipeline=false
+expect "models/investor/manifest.json" deploy_pipeline=false
+expect "README.md" deploy_pipeline=false
+# The pipeline job runs tests/test_remote_deploy.sh, so the deploy script and its test trigger it.
+expect "deploy/remote-deploy.sh" pipeline=true deploy=true pipeline_tests=false
+expect "tests/test_remote_deploy.sh" pipeline=true deploy=false deploy_pipeline=false
 
 out="$(bash "$script" --all)"
 grep -qx "investor_model=true" <<<"$out" || { echo "FAIL: --all must run investor_model"; failures=$((failures + 1)); }

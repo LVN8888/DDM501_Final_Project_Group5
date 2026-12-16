@@ -1,8 +1,11 @@
 name: Deploy to the server
 
-# Called by "Credit Risk API CI/CD" (job "Deploy") on pushes to main that change something the
-# server runs, once the needed checks passed. Manual run (Actions tab): deploy any commit, e.g. an
-# older one to roll back.
+# Called by "Credit Risk API CI/CD" on pushes to main that change something the server runs, once
+# the needed checks passed: job "Deploy" (scope full) and job "Deploy the retraining stack" (scope
+# pipeline). Manual run (Actions tab): deploy any commit, e.g. an older one to roll back.
+#   full      the API with its registered model, the UI, monitoring, then the retraining stack
+#   pipeline  the retraining stack (MLflow, Pushgateway, trainer image) and monitoring only; the API,
+#             its model and the UI stay as they are
 on:
   workflow_call:
     inputs:
@@ -10,12 +13,21 @@ on:
         description: Commit to deploy
         type: string
         required: true
+      scope:
+        description: full or pipeline
+        type: string
+        default: full
   workflow_dispatch:
     inputs:
       ref:
         description: Commit, tag or branch to deploy (an older commit rolls back)
         required: true
         default: main
+      scope:
+        description: What to deploy
+        type: choice
+        options: [full, pipeline]
+        default: full
 
 permissions:
   contents: read
@@ -33,6 +45,8 @@ jobs:
     concurrency:
       group: deploy-production
       cancel-in-progress: false
+    env:
+      SCOPE: ${{ inputs.scope || 'full' }}
     # Secrets and variables live in the "production" environment (Settings > Environments).
     environment:
       name: production
@@ -46,7 +60,10 @@ jobs:
       - name: Read the model manifest
         id: manifest
         run: |
-          if [ -f models/manifest.json ]; then
+          if [ "$SCOPE" = pipeline ]; then
+            echo "present=false" >> "$GITHUB_OUTPUT"
+            echo "Retraining stack only: the API, its model and the UI are not touched." >> "$GITHUB_STEP_SUMMARY"
+          elif [ -f models/manifest.json ]; then
             echo "present=true" >> "$GITHUB_OUTPUT"
             echo "python=$(jq -r '.environment.python' models/manifest.json)" >> "$GITHUB_OUTPUT"
           else
@@ -121,11 +138,13 @@ jobs:
 
       - name: Start it and check its health (rolls back on failure)
         run: |
-          # shellcheck disable=SC2029  # $RELEASE is meant to expand here, on the runner
-          ssh server "bash ~/credit-risk/releases/$RELEASE/deploy/remote-deploy.sh $RELEASE"
+          flag=""
+          if [ "$SCOPE" = pipeline ]; then flag="--pipeline-only"; fi
+          # shellcheck disable=SC2029  # $RELEASE and $flag are meant to expand here, on the runner
+          ssh server "bash ~/credit-risk/releases/$RELEASE/deploy/remote-deploy.sh $RELEASE $flag"
 
       - name: Check the public endpoint
-        if: vars.PUBLIC_HEALTH_URL != ''
+        if: vars.PUBLIC_HEALTH_URL != '' && env.SCOPE != 'pipeline'
         env:
           PUBLIC_HEALTH_URL: ${{ vars.PUBLIC_HEALTH_URL }}
         run: |

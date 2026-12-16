@@ -1,5 +1,8 @@
 """The data contract a new loan batch must meet before it joins a dataset version."""
 
+import tests.requires_ml  # noqa: F401  (skips this module when requirements-ml.txt is missing)
+
+# isort: split
 import unittest
 
 import numpy as np

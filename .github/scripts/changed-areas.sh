@@ -7,7 +7,7 @@
 set -euo pipefail
 
 api=false ml=false image=false ui=false monitoring=false eda=false deploy=false ci=false
-trainer=false retrain_workflow=false pipeline_tests=false investor_model=false
+trainer=false retrain_workflow=false pipeline_tests=false investor_model=false deploy_script=false
 
 if [ "${1:-}" = "--all" ]; then
   ci=true
@@ -27,6 +27,8 @@ else
       tests/test_pipeline_* | tests/pipeline_fixtures.py) pipeline_tests=true ;;
       .github/workflows/retrain.yml) retrain_workflow=true ;;
       deploy/docker-compose.yml | deploy/Caddyfile | deploy/mlflow/* | deploy/postgres/*) deploy=true trainer=true ;;
+      deploy/remote-deploy.sh) deploy=true deploy_script=true ;;
+      tests/test_remote_deploy.sh) deploy_script=true ;;
       deploy/* | .github/workflows/deploy.yml) deploy=true ;;
       .github/workflows/ci-cd.yml | .github/scripts/*) ci=true ;;
     esac
@@ -48,8 +50,12 @@ echo "image=$(any "$api" "$ml" "$image" "$ci")"
 echo "ui=$(any "$ui" "$api" "$ci")"  # the UI imports app.schemas
 echo "eda=$(any "$eda" "$ci")"
 # The trainer image contains ml/, pipeline/ and requirements-ml.txt; the retrain workflow runs it.
-echo "pipeline=$(any "$trainer" "$ml" "$retrain_workflow" "$ci")"
+# The job also tests deploy/remote-deploy.sh.
+echo "pipeline=$(any "$trainer" "$ml" "$retrain_workflow" "$deploy_script" "$ci")"
 echo "pipeline_tests=$(any "$trainer" "$pipeline_tests" "$ml" "$retrain_workflow" "$ci")"
 # models/investor/manifest.json: re-score the proposed model (PR), set @champion (push to main).
 echo "investor_model=$(any "$investor_model" "$ci")"
 echo "deploy=$(any "$api" "$ml" "$image" "$ui" "$monitoring" "$deploy" "$trainer" "$ci")"
+# The retraining stack on the server (trainer image, MLflow, Pushgateway, monitoring), deployed
+# without the API so that a model the API cannot serve does not hold it back.
+echo "deploy_pipeline=$(any "$trainer" "$ml" "$monitoring" "$deploy" "$ci")"
