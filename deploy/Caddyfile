@@ -1,4 +1,4 @@
-# Public entry points. API_HOST, GRAFANA_HOST, AIRFLOW_HOST and MLFLOW_HOST come from deploy/.env
+# Public entry points. API_HOST, GRAFANA_HOST and MLFLOW_HOST come from deploy/.env
 # (DNS names pointing to this server, e.g. api.<ip-with-dashes>.sslip.io). For named hosts Caddy
 # obtains a Let's Encrypt certificate itself and redirects http:// to https:// (ports 80 and 443
 # must be open).
@@ -25,11 +25,6 @@
 # Grafana has its own login (admin password in deploy/.env, sign-up disabled).
 {$GRAFANA_HOST} {
 	reverse_proxy 127.0.0.1:3000
-}
-
-# Airflow has its own login (user admin, password AIRFLOW_ADMIN_PASSWORD in deploy/.env).
-{$AIRFLOW_HOST} {
-	reverse_proxy 127.0.0.1:8080
 }
 
 # MLflow has no login of its own: Caddy asks for a user and password (bcrypt hash in deploy/.env).

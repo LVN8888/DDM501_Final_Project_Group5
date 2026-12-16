@@ -1,10 +1,10 @@
 **
 !Dockerfile
 !Dockerfile.ui
+!Dockerfile.trainer
 !requirements.txt
 !requirements-ui.txt
 !requirements-ml.txt
-!requirements-pipeline.txt
 !pipeline/
 !pipeline/**
 !credit_risk_ui.py

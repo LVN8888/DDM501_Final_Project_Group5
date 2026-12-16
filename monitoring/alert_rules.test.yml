@@ -175,3 +175,45 @@ tests:
           - exp_labels: {job: credit-api, instance: 'low:8000', model_version: v1}
             exp_annotations:
               summary: 'Approval rate deviated by more than 15 percentage points from training for model v1 on low:8000.'
+
+  - name: Retraining is stale two days after its last success
+    interval: 1m
+    input_series:
+      - series: 'retrain_last_success_timestamp_seconds{job="investor_retrain"}'
+        values: '0x3000'
+    alert_rule_test:
+      - eval_time: 47h
+        alertname: CreditRetrainStale
+        exp_alerts: []
+      - eval_time: 49h
+        alertname: CreditRetrainStale
+        exp_alerts:
+          - exp_labels: {job: investor_retrain}
+            exp_annotations:
+              summary: 'No investor retraining run has succeeded for two days.'
+
+  - name: Daily successful retraining does not alert
+    interval: 1m
+    input_series:
+      - series: 'retrain_last_success_timestamp_seconds{job="investor_retrain"}'
+        values: '0+60x3000'
+    alert_rule_test:
+      - eval_time: 49h
+        alertname: CreditRetrainStale
+        exp_alerts: []
+
+  - name: Retraining that never reported success alerts
+    interval: 1m
+    input_series:
+      - series: 'up{job="pushgateway", instance="127.0.0.1:9091"}'
+        values: '1x120'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: CreditRetrainStale
+        exp_alerts: []
+      - eval_time: 30m
+        alertname: CreditRetrainStale
+        exp_alerts:
+          - exp_labels: {job: investor_retrain}
+            exp_annotations:
+              summary: 'No investor retraining run has succeeded for two days.'

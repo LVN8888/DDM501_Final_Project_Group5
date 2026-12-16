@@ -7,8 +7,9 @@
 #   ~/credit-risk/shared/.env           secrets and host names (see deploy/.env.example), never in git
 #
 # Starts the release's serving stack, waits until the API is ready and the UI health endpoint
-# responds, then points `current` at it and starts the training pipeline (a pipeline failure only
-# warns). If the serving check fails it starts the previous release again and exits 1.
+# responds, then points `current` at it and starts the training pipeline: Postgres, MLflow and the
+# Pushgateway, and builds the trainer image for the retrain workflow (a pipeline failure only warns).
+# If the serving check fails it starts the previous release again and exits 1.
 set -euo pipefail
 
 release=${1:?usage: remote-deploy.sh <release>}
@@ -40,10 +41,11 @@ healthy() {
   return 1
 }
 
-# The training pipeline (Postgres, MLflow, Airflow) is started after the serving stack is live and
-# never decides the deployment: serving does not depend on it.
-pipeline_services() { compose "$1" config --services | grep -E '^(postgres|mlflow|airflow-)' || true; }
-serving_services() { compose "$1" config --services | grep -vE '^(postgres|mlflow|airflow-)'; }
+# The training pipeline (Postgres, MLflow, Pushgateway, trainer image) is started after the serving
+# stack is live and never decides the deployment: serving does not depend on it. The trainer is in
+# the compose profile "jobs", so `config --services` without the profile never lists it.
+pipeline_services() { compose "$1" config --services | grep -E '^(postgres|mlflow|pushgateway)$' || true; }
+serving_services() { compose "$1" config --services | grep -vE '^(postgres|mlflow|pushgateway)$'; }
 
 start_pipeline() {
   local dir=$1
@@ -52,19 +54,22 @@ start_pipeline() {
   echo "starting the training pipeline: ${services[*]}"
   if ! compose "$dir" up -d --build "${services[@]}"; then
     echo "::warning::the training pipeline did not start; serving is not affected"
-    compose "$dir" logs --tail 50 airflow-init mlflow >&2 || true
+    compose "$dir" logs --tail 50 mlflow pushgateway >&2 || true
     return 0
+  fi
+  # The release name is the commit; the trainer image records it (MLflow tag, model version name).
+  if ! TRAIN_COMMIT=$(basename "$dir") compose "$dir" --profile jobs build trainer; then
+    echo "::warning::the trainer image did not build; retraining runs will fail"
   fi
   for _ in $(seq 1 40); do
     if curl -fsS --max-time 3 http://127.0.0.1:5000/health >/dev/null 2>&1 &&
-      curl -fsS --max-time 3 http://127.0.0.1:8080/api/v2/monitor/health >/dev/null 2>&1; then
-      echo "training pipeline is up: MLflow $(curl -fsS http://127.0.0.1:5000/version 2>/dev/null)," \
-        "Airflow $(curl -fsS http://127.0.0.1:8080/api/v2/monitor/health 2>/dev/null)"
+      curl -fsS --max-time 3 http://127.0.0.1:9091/-/ready >/dev/null 2>&1; then
+      echo "training pipeline is up: MLflow $(curl -fsS http://127.0.0.1:5000/version 2>/dev/null), Pushgateway ready"
       return 0
     fi
     sleep 3
   done
-  echo "::warning::MLflow or the Airflow API server is not healthy yet; serving is not affected"
+  echo "::warning::MLflow or the Pushgateway is not healthy yet; serving is not affected"
 }
 
 echo "deploying release $release"

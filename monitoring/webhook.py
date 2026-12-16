@@ -24,6 +24,10 @@ ZALO_MESSAGES = {
         "firing": "Không xác nhận được API tín dụng từ bên ngoài",
         "resolved": "API tín dụng đã truy cập được từ bên ngoài",
     },
+    "CreditRetrainStale": {
+        "firing": "Huấn luyện lại mô hình investor không thành công trong 2 ngày",
+        "resolved": "Huấn luyện lại mô hình investor đã chạy thành công trở lại",
+    },
 }
 
 

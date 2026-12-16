@@ -6,7 +6,8 @@
 #   git diff --name-only origin/main...HEAD | bash .github/scripts/changed-areas.sh
 set -euo pipefail
 
-api=false ml=false image=false ui=false monitoring=false eda=false deploy=false pipeline=false ci=false
+api=false ml=false image=false ui=false monitoring=false eda=false deploy=false ci=false
+trainer=false retrain_workflow=false pipeline_tests=false investor_model=false
 
 if [ "${1:-}" = "--all" ]; then
   ci=true
@@ -15,13 +16,17 @@ else
     case "$path" in
       app/* | requirements.txt | tests/test_api.py | tests/test_rules.py) api=true ;;
       ml/* | requirements-ml.txt | models/manifest.json | tests/test_ml.py | tests/test_registry.py | tests/test_serving.py) ml=true ;;
+      tests/test_tracking.py | tests/test_investor.py) ml=true ;;
+      models/investor/manifest.json) investor_model=true ;;
       Dockerfile) image=true ;;
-      .dockerignore) image=true ui=true pipeline=true ;;
+      .dockerignore) image=true ui=true trainer=true ;;
       credit_risk_ui.py | Dockerfile.ui | requirements-ui.txt | .streamlit/*) ui=true ;;
       monitoring/*) monitoring=true ;;
       eda/* | requirements-dev.txt) eda=true ;;
-      pipeline/* | Dockerfile.airflow | requirements-pipeline.txt) pipeline=true ;;
-      deploy/docker-compose.yml | deploy/Caddyfile | deploy/mlflow/* | deploy/postgres/*) deploy=true pipeline=true ;;
+      pipeline/* | Dockerfile.trainer) trainer=true ;;  # the code in the trainer image on the server
+      tests/test_pipeline_* | tests/pipeline_fixtures.py) pipeline_tests=true ;;
+      .github/workflows/retrain.yml) retrain_workflow=true ;;
+      deploy/docker-compose.yml | deploy/Caddyfile | deploy/mlflow/* | deploy/postgres/*) deploy=true trainer=true ;;
       deploy/* | .github/workflows/deploy.yml) deploy=true ;;
       .github/workflows/ci-cd.yml | .github/scripts/*) ci=true ;;
     esac
@@ -42,6 +47,9 @@ echo "ml_tests=$(any "$ml" "$api" "$ci")"
 echo "image=$(any "$api" "$ml" "$image" "$ci")"
 echo "ui=$(any "$ui" "$api" "$ci")"  # the UI imports app.schemas
 echo "eda=$(any "$eda" "$ci")"
-# The Airflow image contains ml/ and requirements-ml.txt (the training virtualenv).
-echo "pipeline=$(any "$pipeline" "$ml" "$ci")"
-echo "deploy=$(any "$api" "$ml" "$image" "$ui" "$monitoring" "$deploy" "$pipeline" "$ci")"
+# The trainer image contains ml/, pipeline/ and requirements-ml.txt; the retrain workflow runs it.
+echo "pipeline=$(any "$trainer" "$ml" "$retrain_workflow" "$ci")"
+echo "pipeline_tests=$(any "$trainer" "$pipeline_tests" "$ml" "$retrain_workflow" "$ci")"
+# models/investor/manifest.json: re-score the proposed model (PR), set @champion (push to main).
+echo "investor_model=$(any "$investor_model" "$ci")"
+echo "deploy=$(any "$api" "$ml" "$image" "$ui" "$monitoring" "$deploy" "$trainer" "$ci")"

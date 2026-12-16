@@ -23,16 +23,29 @@ Each job runs only when the change needs it. The first job, "Find what changed",
 | Evaluate the registered model | see [Model release](#model-release); does nothing until `models/manifest.json` exists | whenever the API image is built (it supplies the model) |
 | Build and smoke-test API image | builds the container with the evaluated model, then calls `/health`, `/model/info` and `/predict` with the mock model and with the trained model | the API or ML files, `Dockerfile`, `.dockerignore` |
 | Build and smoke-test UI image | builds `Dockerfile.ui`, renders the page once without an API (it must not raise), then serves it on the host network and checks `/ui/_stcore/health` | `credit_risk_ui.py`, `Dockerfile.ui`, `requirements-ui.txt`, `.streamlit/`, `.dockerignore`, the API files |
-| Training pipeline stack (Airflow, MLflow, Postgres) | starts Postgres, MLflow and Airflow from `deploy/docker-compose.yml` as on the server, checks that no DAG fails to import, runs the `infra_check` DAG through the scheduler, and validates `deploy/Caddyfile` | `pipeline/`, `Dockerfile.airflow`, `requirements-pipeline.txt`, `deploy/docker-compose.yml`, `deploy/Caddyfile`, `deploy/mlflow/`, `deploy/postgres/`, `.dockerignore`, the ML files |
+| Trainer image and server configuration | resolves `deploy/docker-compose.yml` with throwaway secrets (the `trainer` only in the `jobs` profile), validates `deploy/Caddyfile`, builds `Dockerfile.trainer` and checks that a run without R2 writes `result.json` with `status=failed` and exits 2 | `pipeline/`, `Dockerfile.trainer`, `.github/workflows/retrain.yml`, `deploy/docker-compose.yml`, `deploy/Caddyfile`, `deploy/mlflow/`, `deploy/postgres/`, `.dockerignore`, the ML files |
+| Retraining pipeline tests | the investor workflow, MLflow tracking and every `tests/test_pipeline_*.py` on synthetic data (R2 faked, local MLflow store) | `pipeline/`, `tests/test_pipeline_*`, `Dockerfile.trainer`, `retrain.yml`, the ML files |
+| Investor model manifest | on a PR, downloads the proposed model and data version from R2, checks their sha256 and re-scores the holdout against the manifest; after the merge, sets the MLflow alias `@champion` | `models/investor/manifest.json` |
 | EDA notebook runs end to end | executes `eda/eda_german_credit.ipynb` when present and warns if `eda/outputs` no longer match | `eda/`, `requirements-dev.txt` |
 | Publish API image to GHCR | pushes to `main` only, after the needed checks pass | pushes to `main` that built the API image |
-| Deploy | `.github/workflows/deploy.yml` (see `deploy/README.md`) | pushes to `main` that change the API, ML, images, UI, `monitoring/`, `deploy/` or the training pipeline, after the needed checks pass; the EDA job does not block it |
+| Deploy | `.github/workflows/deploy.yml` (see `deploy/README.md`) | pushes to `main` that change the API, ML, images, UI, `monitoring/`, `deploy/` or the retraining code (`pipeline/`, `Dockerfile.trainer`), after the needed checks pass; the EDA job does not block it |
 
 A change to `README.md`, `docs/` or `experiments/` alone runs only Lint and deploys nothing. Simulate a change locally:
 
 ```bash
 git diff --name-only origin/main...HEAD | bash .github/scripts/changed-areas.sh
+bash tests/test_changed_areas.sh   # the filter's own cases, also run by "Find what changed"
 ```
+
+### Automated retraining (investor model)
+
+`.github/workflows/retrain.yml` runs every day at 05:00 Vietnam time and from the Actions tab ("Retrain the investor model", with the option to release the next held-back month first):
+
+1. **Scan** (runner, read-only R2 and MLflow): is there a batch in `pipeline/investor/landing/`, a release asked for, or no `@champion` yet? If not, the run only records a healthy idle day (status `no_batch`) in the Pushgateway.
+2. **Train** (server, over SSH): `docker compose --profile jobs run --rm trainer` runs `python -m pipeline.retrain`. It checks the batch against the data contract (a broken batch goes to `rejected/` and the job turns red), writes the next data version, trains with `ml.run`, scores the new model and `@champion` on the same holdout and decides: promote when the cost drops at least 1% and AP drops at most 0.01. A winner is uploaded to R2 and gets the MLflow alias `@challenger`. Every run is logged in MLflow and pushes metrics to Grafana (row "Retraining"); `CreditRetrainStale` alerts on Zalo after two days without a successful run.
+3. **Promote**: opens the PR "Promote investor model <version>" that changes only `models/investor/manifest.json`, with a champion vs challenger table, using the `PIPELINE_PR_TOKEN` secret (a teammate's approval is still required). CI re-scores it ("Investor model manifest"); merging it sets `@champion`. The API keeps serving its current model.
+
+Secrets: `PIPELINE_PR_TOKEN` (a fine-grained token with contents and pull requests write), `MLFLOW_TRACKING_URI`, `MLFLOW_TRACKING_USERNAME`, `MLFLOW_TRACKING_PASSWORD`, plus the existing `R2_*` (read-only) and the `DEPLOY_*` secrets of the `production` environment. The server needs its own R2 token with write access (`deploy/README.md`). The one-time `python -m pipeline.bootstrap` splits the workbook into data version v1 and the held-back months June to October 2025; see `ml/README.md`.
 
 After the checks pass on a push to `main`, the workflow publishes the tested image to `ghcr.io/lvn8888/ddm501_final_project_group5:sha-<commit-sha>`. It uses the repository's built-in `GITHUB_TOKEN`. A private package requires registry authentication to pull.
 
