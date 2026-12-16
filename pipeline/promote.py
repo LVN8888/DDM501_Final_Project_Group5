@@ -88,8 +88,8 @@ def pr_body(result: dict, run_url: str, mlflow_url: str) -> str:
         "",
         " · ".join(link for link in links if link),
         "",
-        "CI re-scores the model from R2 and checks the manifest. Merging sets `@champion` to this version;"
-        " the API keeps serving its current model.",
+        "CI re-scores the model from R2, checks the manifest and tests the API image with it."
+        " Merging sets `@champion` to this version and deploys the API with it.",
     ]
     return "\n".join(lines).strip() + "\n"
 

@@ -25,9 +25,9 @@ services:
     build: ..
     command: ["python", "-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", "8000"]
     environment:
-      # false: serve the trained model baked into the image (models/, pulled from R2 by the deploy
-      # workflow); true: the fixed mock answer. Set MOCK_MODEL in ~/credit-risk/shared/.env.
-      # The monitoring baseline follows the mode (models/ or monitoring/mock_baseline.json).
+      # false: serve the investor @champion baked into the image (models/investor/, pulled from R2 by
+      # the deploy workflow); true: the fixed mock answer. Set MOCK_MODEL in ~/credit-risk/shared/.env.
+      # The monitoring baseline follows the mode (the bundle's or monitoring/mock_baseline.json).
       MOCK_MODEL: ${MOCK_MODEL:-false}
     volumes:
       - ../monitoring:/srv/credit-api/monitoring:ro

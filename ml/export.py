@@ -69,6 +69,19 @@ def monitor_month(raw, actual, calibrated_model, test_ap):
     )
 
 
+def serving_levels(X_train):
+    """The categorical values seen in training, as written in the data; the API accepts only these."""
+    return {c: sorted(X_train[c].dropna().astype(str).str.strip().unique().tolist()) for c in CATEGORICAL}
+
+
+def monitoring_baseline(X_train, probabilities, cost_threshold):
+    """What the API compares live requests with: raw numeric inputs and the holdout approval rate."""
+    return dict(
+        numeric_features={c: dict(mean=float(X_train[c].mean()), stddev=float(X_train[c].std())) for c in NUMERIC},
+        approval_rate=float(np.mean(np.asarray(probabilities) < cost_threshold)),
+    )
+
+
 def export_results(output, model, report, X_train, holdout, probabilities, tables):
     X_test = holdout[LOAN_INPUTS]
     tables["feature_importance"] = importance(model, X_test, holdout["risk"].to_numpy(), output)
@@ -89,6 +102,8 @@ def export_results(output, model, report, X_train, holdout, probabilities, table
             features=LOAN_INPUTS,
             target=LOAN_TARGET,
             name=report["selected_model"],
+            levels=serving_levels(X_train),
+            monitoring=monitoring_baseline(X_train, probabilities, report["cost_threshold"]),
         ),
         path,
     )

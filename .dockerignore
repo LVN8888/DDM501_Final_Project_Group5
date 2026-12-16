@@ -15,9 +15,8 @@
 !ml/
 !ml/**
 !models/
-!models/model.joblib
-!models/metadata.json
-!models/monitoring_baseline.json
-!models/manifest.json
+!models/investor/
+!models/investor/manifest.json
+!models/investor/investor_credit_risk.joblib
 **/__pycache__/
 **/*.py[cod]

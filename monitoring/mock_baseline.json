@@ -3,6 +3,6 @@
   "decision_threshold": 0.5,
   "approval_rate": 0.6,
   "numeric_features": {
-    "duration": {"mean": 12, "stddev": 3}
+    "initial_loan_duration": {"mean": 12, "stddev": 3}
   }
 }
