@@ -36,6 +36,7 @@ jobs:
       pipeline_tests: ${{ steps.areas.outputs.pipeline_tests }}
       investor_model: ${{ steps.areas.outputs.investor_model }}
       deploy: ${{ steps.areas.outputs.deploy }}
+      deploy_pipeline: ${{ steps.areas.outputs.deploy_pipeline }}
     steps:
       - uses: actions/checkout@v6.0.2
         with:
@@ -266,6 +267,8 @@ jobs:
           fi
           $COMPOSE --profile jobs config --services | grep -qx trainer
           $COMPOSE config --services | grep -qx pushgateway
+      - name: The server deploy script (stubbed docker and curl)
+        run: bash tests/test_remote_deploy.sh
       - name: Validate the Caddyfile with these hosts
         run: |
           set -a; . "$GITHUB_WORKSPACE/../ci.env"; set +a
@@ -539,4 +542,20 @@ jobs:
     uses: ./.github/workflows/deploy.yml
     with:
       ref: ${{ github.sha }}
+    secrets: inherit
+
+  # The retraining stack (MLflow, Pushgateway, trainer image) and monitoring, without the API: it
+  # needs only the checks of what it deploys, so an API model that fails its gate does not hold it
+  # back. When "Deploy" runs too, the two take turns (one deployment at a time).
+  deploy-pipeline:
+    name: Deploy the retraining stack
+    needs: [lint, changes, test, pipeline, pipeline-test]
+    if: >-
+      always() && github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+      needs.changes.outputs.deploy_pipeline == 'true' && needs.lint.result == 'success' &&
+      !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled')
+    uses: ./.github/workflows/deploy.yml
+    with:
+      ref: ${{ github.sha }}
+      scope: pipeline
     secrets: inherit

@@ -27,11 +27,14 @@ The trainer image (`Dockerfile.trainer`) carries `ml/`, `pipeline/` and the exac
 ```text
 ~/credit-risk/
   releases/<commit>/   one directory per deployed commit (git archive); the newest 5 are kept
-  current              symlink to the live release
+  current              symlink to the release whose API and UI are live
+  pipeline             symlink to the release whose retraining stack is live (the retrain workflow runs its trainer)
   shared/.env          host names, passwords and keys from deploy/.env.example (mode 600, never in git)
 ```
 
-`deploy/remote-deploy.sh <release>` starts the serving stack of a release (everything except Postgres, MLflow, the Pushgateway and the trainer) with `docker compose up -d --build`. It waits until the API health and model readiness checks pass and the UI responds at its internal health endpoint, then points `current` at the release. If a check fails within 60 seconds, it starts the previous release again and exits 1. Only after the release is live does it start the training pipeline services, build the trainer image and wait for MLflow and the Pushgateway; if they fail, the deployment prints a warning but stays live, because serving does not depend on them. Prometheus, Alertmanager, Grafana, Postgres, MLflow and the Pushgateway keep their data in named volumes, so the data survives every deployment.
+`deploy/remote-deploy.sh <release>` starts the serving stack of a release (everything except Postgres, MLflow, the Pushgateway and the trainer) with `docker compose up -d --build`. It waits until the API health and model readiness checks pass and the UI responds at its internal health endpoint, then points `current` at the release. If a check fails within 60 seconds, it starts the previous release's serving stack again (never its Airflow containers, and the training pipeline keeps running) and exits 1. Only after the release is live does it start the training pipeline services, build the trainer image and wait for MLflow and the Pushgateway, then points `pipeline` at the release; if they fail, the deployment prints a warning but stays live, because serving does not depend on them.
+
+`deploy/remote-deploy.sh <release> --pipeline-only` deploys the retraining stack alone: Postgres, MLflow, the Pushgateway and the monitoring services (Prometheus, Alertmanager, Grafana), with `--remove-orphans` so containers the release no longer defines (Airflow) are removed, then builds the trainer image and points `pipeline` at the release. The API, the UI, the alert receiver, Caddy and `current` are left as they are. It exits 1 if MLflow or the Pushgateway does not get ready. Prometheus, Alertmanager, Grafana, Postgres, MLflow and the Pushgateway keep their data in named volumes, so the data survives every deployment.
 
 ### Training pipeline secrets
 
@@ -55,7 +58,7 @@ Read a password back with, for example, `grep ^MLFLOW_BASIC_AUTH_PASSWORD ~/cred
 
 ## Continuous deployment (GitHub Actions)
 
-`.github/workflows/deploy.yml` is the last job ("Deploy") of the "Credit Risk API CI/CD" workflow. It runs on a push to `main` that changes something the server runs (the API, the model, the images, the UI, `monitoring/` or `deploy/`), once the checks that change needs have passed. A push that only changes documentation, `experiments/` or the EDA notebook is not deployed. The workflow can also be started by hand from the Actions tab ("Deploy to the server", Run workflow) with any commit, which is how to roll back. It:
+`.github/workflows/deploy.yml` is called by two jobs of the "Credit Risk API CI/CD" workflow: "Deploy" (scope `full`, described here) and "Deploy the retraining stack" (scope `pipeline`, below). "Deploy" is the last job. It runs on a push to `main` that changes something the server runs (the API, the model, the images, the UI, `monitoring/` or `deploy/`), once the checks that change needs have passed. A push that only changes documentation, `experiments/` or the EDA notebook is not deployed. The workflow can also be started by hand from the Actions tab ("Deploy to the server", Run workflow) with any commit, which is how to roll back. It:
 
 1. pulls the model named in `models/manifest.json` from R2 and checks every file's sha256 (repository secrets `R2_*`; the server never holds R2 credentials);
 2. loads the deploy key and the pinned host keys from secrets (the connection fails if the server's host key is different);
@@ -66,6 +69,8 @@ Read a password back with, for example, `grep ^MLFLOW_BASIC_AUTH_PASSWORD ~/cred
 The API serves the trained model unless `MOCK_MODEL=true` is set in `shared/.env`. A commit without `models/manifest.json` (or a model that fails to load) is not ready with `MOCK_MODEL=false`, so the deployment rolls back. Rolling back to an older commit also brings back that commit's model.
 
 Only one deployment runs at a time; a second one waits for the first to finish.
+
+"Deploy the retraining stack" runs on a push to `main` that changes the trainer (`pipeline/`, `ml/`, `requirements-ml.txt`, `Dockerfile.trainer`), `monitoring/` or `deploy/`, once lint, the API and monitoring checks, the trainer image job and the retraining pipeline tests have passed. It does not wait for the API's model checks, so a registered model the API cannot serve does not hold back retraining. It uploads the commit without model files and runs `remote-deploy.sh <release> --pipeline-only`; the public health check is skipped. To run it by hand: "Deploy to the server", Run workflow, scope `pipeline`.
 
 ### One-time setup
 
@@ -136,13 +141,13 @@ R2_BUCKET=...
 Without them every retraining run ends with `status=failed`. The retrain workflow (`.github/workflows/retrain.yml`) runs the job at 05:00 Vietnam time; to run it by hand on the server:
 
 ```bash
-cd ~/credit-risk/current/deploy
+cd ~/credit-risk/pipeline/deploy
 install -d -m 0777 /tmp/credit-risk-retrain
 docker compose --project-name credit-risk --env-file ~/credit-risk/shared/.env --profile jobs run --rm trainer
 cat /tmp/credit-risk-retrain/result.json
 ```
 
-Add `nice -n 10 python -m pipeline.retrain --result /out/result.json --release-next` after `trainer` to release the next held-back month first. The Airflow containers of the earlier setup are removed by the first deployment of this version (`--remove-orphans`); their database `airflow` stays in Postgres, unused.
+Add `nice -n 10 python -m pipeline.retrain --result /out/result.json --release-next` after `trainer` to release the next held-back month first. The Airflow containers of the earlier setup are removed by the first deployment of this version, full or pipeline-only (`--remove-orphans`); their database `airflow` stays in Postgres, unused.
 
 ## Open MLflow
 
