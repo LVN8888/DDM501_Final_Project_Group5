@@ -89,11 +89,21 @@ class ServingTests(unittest.TestCase):
     def test_each_invalid_field_is_listed(self):
         self.serve()
         cases = {
-            "loan_issued_at": [..., "", "next week", 20250601, None],
-            "issued_amount": [..., 0, -5, "2500", True, float("nan")],
+            "loan_issued_at": [
+                ...,
+                "",
+                "next week",
+                20250601,
+                None,
+                "0001-01-01T00:00:00+01:00",  # out of range once converted to UTC
+                "9999-12-31T23:59:59-01:00",
+                "1989-12-31",
+                "2101-01-01",
+            ],
+            "issued_amount": [..., 0, -5, "2500", True, float("nan"), 1e308, 1_000_001],
             "initial_loan_duration": [..., 0, 181, 36.5, "36"],
             "initial_interest_rate": [..., 0, 1, 1.5, -0.1],
-            "combined_income": [0, -1, "high", float("inf")],
+            "combined_income": [0, -1, "high", float("inf"), 0.5, 1e-320],
             "country": [..., "", "Germany", 3],
             "customer_risk_rating": [..., "Z", None],
         }

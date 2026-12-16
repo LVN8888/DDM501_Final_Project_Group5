@@ -32,9 +32,10 @@ class PredictionRequest(BaseModel):
     features: dict[str, Any] = Field(
         min_length=1,
         description=(
-            "Loan application. The investor model requires loan_issued_at (ISO date), issued_amount (EUR, > 0), "
+            "Loan application. The investor model requires loan_issued_at (ISO date, 1990-2100), "
+            "issued_amount (EUR, > 0 and <= 1,000,000), "
             "initial_loan_duration (whole months, 1-180), initial_interest_rate (fraction, 0-1), country and "
-            "customer_risk_rating (levels seen in training); combined_income (EUR) may be null. Rule set RB-2.0 "
+            "customer_risk_rating (levels seen in training); combined_income (EUR, >= 1) may be null. Rule set RB-2.0 "
             "reads the same fields."
         ),
         examples=[TRAINED_MODEL_FEATURES_EXAMPLE],

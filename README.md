@@ -81,11 +81,11 @@ The trained model takes the seven loan fields it was trained on:
 
 | Field | Value |
 |---|---|
-| `loan_issued_at` | ISO date or date-time, for example `2025-05-14` |
-| `issued_amount` | EUR, above 0 |
+| `loan_issued_at` | ISO date or date-time from 1990 to 2100, for example `2025-05-14` |
+| `issued_amount` | EUR, above 0 and at most 1,000,000 |
 | `initial_loan_duration` | whole months, 1 to 180 |
 | `initial_interest_rate` | yearly rate as a fraction between 0 and 1 (`0.18` for 18%) |
-| `combined_income` | monthly EUR, above 0; `null` or absent when unknown |
+| `combined_income` | monthly EUR, at least 1; `null` or absent when unknown |
 | `country` | one of the training countries, for example `Finland`, `Estonia`, `Spain` |
 | `customer_risk_rating` | one of the training ratings, `AA` to `G` or `HR` |
 
