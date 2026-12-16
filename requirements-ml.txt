@@ -13,3 +13,4 @@ kagglehub==1.0.3
 matplotlib==3.11.2
 xgboost==3.4.1
 catboost==1.2.10
+python-calamine==0.10.0

@@ -36,18 +36,49 @@ git diff --name-only origin/main...HEAD | bash .github/scripts/changed-areas.sh
 
 After the checks pass on a push to `main`, the workflow publishes the tested image to `ghcr.io/lvn8888/ddm501_final_project_group5:sha-<commit-sha>`. It uses the repository's built-in `GITHUB_TOKEN`. A private package requires registry authentication to pull.
 
-## Training and evaluation
+## Investor training and evaluation
 
-The default workflow follows [Credit Risk Assessment Sample](eda/Credit_Risk_Assessment_Sample.ipynb).
+Run the pipeline from [Credit Risk Assessment](eda/Credit_Risk_Assessment.ipynb) with the
+`Loan Dataset` sheet of `data/loan_dataset_investor.xlsx`.
+The Investor modules from PR #22 are in [ml/investor](ml/investor) in this checkout.
+
+```powershell
+python -m pip install -r requirements-ml.txt
+python -m ml.run
+```
+
+Use `--workbook` for an Excel file at another path, `--output` for a different results
+directory and `--trials 1` for a shorter search of the notebook's boosting candidate.
+The pipeline selects the fixed 300-tree CatBoost as its primary model and outputs raw PD12.
+It still evaluates the notebook's other candidates on temporal validation folds and marks the
+configured primary in `model_comparison.csv`. Logistic uses the notebook's sigmoid and remains
+the head-to-head comparator on the same newest-20% holdout. Each model selects its own review
+threshold on the final validation fold by minimizing `5 × FN + FP`.
+
+The primary choice carries forward the prior matched-holdout comparison, where CatBoost scored
+higher than Logistic on ROC-AUC and average precision and lower on Brier score and 5:1 review cost.
+That holdout has already been examined in earlier experiments, so its scores are descriptive
+comparisons rather than a fresh final estimate. Validation scores remain visible even when another
+candidate ranks slightly higher there.
+
+Read `reports/investor_results/model_comparison.csv` for validation scores and
+`reports/investor_results/catboost_vs_logistic.csv` for head-to-head holdout results,
+including rating G when present. The ROC and precision–recall comparison is saved to
+`reports/investor_results/figures/catboost_vs_logistic.png`. The selected model and
+aggregate reports are bundled next to the results directory.
+
+## German Credit training and evaluation
+
+The legacy workflow follows [Credit Risk Assessment Sample](eda/Credit_Risk_Assessment_Sample.ipynb).
 It uses the [Kaggle German Credit Risk CSV](https://www.kaggle.com/datasets/kabure/german-credit-data-with-risk).
 KaggleHub downloads and caches the dataset. Pass `--csv data/raw/german_credit_data.csv` to each command to use a local copy.
 
 ```bash
 python -m pip install -r requirements-ml.txt
-python -m ml.run
+python -m ml.run_german
 ```
 
-`ml.run` writes the full notebook run to `reports/sample/`, including the calibrated
+`ml.run_german` writes the full notebook run to `reports/sample/`, including the calibrated
 `german_credit_risk_model.joblib` bundle, EDA, model comparison, threshold sweep, evaluation plots,
 risk distribution and permutation importance. Use `--output` to change the directory, `--jobs` for parallel
 workers and `--export-predictions` to include individual holdout predictions.
