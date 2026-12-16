@@ -509,7 +509,8 @@ jobs:
   # deploy/) are deployed once every needed check passed. The EDA notebook does not block it.
   deploy:
     name: Deploy
-    needs: [lint, changes, test, container, ui, pipeline, pipeline-test, model, ml-test]
+    # investor-model: a merged champion is served only once MLflow @champion points at it.
+    needs: [lint, changes, test, container, ui, pipeline, pipeline-test, model, ml-test, investor-model]
     if: >-
       always() && github.event_name == 'push' && github.ref == 'refs/heads/main' &&
       needs.changes.outputs.deploy == 'true' && needs.lint.result == 'success' &&
