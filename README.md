@@ -52,53 +52,21 @@ After the checks pass on a push to `main`, the workflow publishes the tested ima
 
 ## Training and evaluation
 
-The default workflow follows [Credit Risk Assessment Sample](eda/Credit_Risk_Assessment_Sample.ipynb).
-It uses the [Kaggle German Credit Risk CSV](https://www.kaggle.com/datasets/kabure/german-credit-data-with-risk).
-KaggleHub downloads and caches the dataset. Pass `--csv data/raw/german_credit_data.csv` to each command to use a local copy.
+The model predicts whether an investor loan defaults within 12 months. [`ml/README.md`](ml/README.md) describes the twelve steps of `python -m ml.run` (data checks, chronological split, model comparison, tuning, calibration, the F1 and cost thresholds, evaluation and export). The workbook `data/loan_dataset_investor.xlsx` is git-ignored and never committed or uploaded to MLflow.
 
-```bash
-python -m pip install -r requirements-ml.txt
-python -m ml.run
-```
-
-`ml.run` writes the full notebook run to `reports/sample/`, including the calibrated
-`german_credit_risk_model.joblib` bundle, EDA, model comparison, threshold sweep, evaluation plots,
-risk distribution and permutation importance. Use `--output` to change the directory, `--jobs` for parallel
-workers and `--export-predictions` to include individual holdout predictions.
-
-For an API model, run `python -m ml.train` followed by `python -m ml.evaluate`. These use the same workflow.
-
-1. Normalize the CSV, encode bad credit as 1, and reserve a stratified 10% holdout with seed 42.
-2. Summarize the training rows and engineer monthly and log credit amounts and missing-account flags.
-   Apply imputation, scaling, SMOTENC and one-hot encoding inside each training fold.
-3. Compare logistic regression, random forest and XGBoost by five-fold ROC-AUC. Select tuned XGBoost if its grid search beats the best candidate.
-4. Fit sigmoid calibration and minimize 5 × false negatives + false positives on out-of-fold predictions.
-   Audit sex and age group separately from the model inputs.
-5. Save the calibrated pipeline, metadata and monitoring baseline in `models/`. Evaluation verifies the holdout
-   fingerprint, compares probabilities before and after calibration, and applies the gates below.
-
-| Gate | Rule |
-|---|---|
-| Test ROC-AUC | >= 0.70 |
-| Test recall on bad | >= 0.60 |
-| Test cost per applicant | below the cheaper of approving or rejecting everyone (0.70 at a 30% bad rate) |
-| OOF demographic parity / equalized odds difference, sex | <= 0.10 / <= 0.20 |
-| OOF demographic parity / equalized odds difference, age group | <= 0.30 / <= 0.35 |
-
-Fairness gates use OOF predictions because the test groups are small. Test fairness is reported with 95% Wilson intervals. The results are written to `reports/evaluation.json` and `reports/evaluation.md`, and shown in the CI job summary.
+`ml.run` saves `investor_credit_risk.joblib`, a bundle with the calibrated pipeline, the F1 `threshold`, the `cost_threshold` (lowest 5 × false negatives + false positives), the holdout average precision, the input columns, the accepted `levels` of `country` and `customer_risk_rating`, and a `monitoring` baseline (mean and standard deviation of each numeric input, and the approval rate at the cost threshold).
 
 ## Model release
 
-Models are trained locally, stored in Cloudflare R2, and evaluated by CI. Git only holds `models/manifest.json`, which says which version in R2 to use. Model files are never committed (`models/.gitignore`).
+The retraining pipeline trains, compares and promotes models (see [Automated retraining](#automated-retraining-investor-model)). Git holds only `models/investor/manifest.json`: the R2 key and sha256 of the `@champion` bundle, its data version and its metrics. Model files are never committed (`models/.gitignore`).
 
-1. Copy `.env.example` to `.env` (git-ignored) and fill in the R2 account ID, bucket and an "Object Read & Write" API token.
-2. Commit the training code, then run `make train`. It refuses to start while `ml/`, `configs/` or `requirements-ml.txt` have uncommitted changes, and remembers the commit the model is trained from. `python -m ml.train` saves the model files into `models/`.
-3. Run `make push-model`. It uploads every file of `models/` to `models/<version>/` in R2 and never overwrites an existing version. The version is the one `ml.train` wrote into `metadata.json`: the UTC training time plus the training commit. It writes `models/manifest.json` with each file's sha256, the training commit, and the Python and package versions.
-4. Commit and push `models/manifest.json`.
+A model reaches the API only through the promotion PR:
 
-CI then checks that the training code has not changed since the training commit and that Python and the packages in `requirements-ml.txt` match the manifest (`make check-model`). It downloads the files and verifies their sha256 (`make pull-model`), runs `python -m ml.evaluate` and uploads `reports/` as an artifact. If the code changed after training, the job fails and asks for a retrain. `make ci-model` runs the same steps locally.
+1. CI re-scores the proposed bundle on the holdout of its data version and checks it against the manifest ("Investor model manifest").
+2. "Verify the investor champion" downloads the bundle, checks its sha256, re-scores it, and hands it to the image build. The image is tested with that bundle.
+3. After the merge, MLflow moves `@champion` and the deploy pulls the same bundle (sha256 checked) into the release on the server.
 
-Repository secrets needed by CI: `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET`. Give CI an "Object Read" token; only the training machine needs write access. `requirements-ml.txt` pins exact versions because the model is pickled and must load with the versions it was trained with.
+Pull the champion locally with `make pull-model` (needs `requirements-ml.txt` and the `R2_*` variables from `.env.example`, read-only is enough). `requirements-ml.txt` pins exact versions because the model is pickled and must load with the versions it was trained with.
 
 ## Serving: mock or trained model
 
@@ -106,37 +74,42 @@ Repository secrets needed by CI: `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET
 
 | `MOCK_MODEL` | `/predict` returns | Needs |
 |---|---|---|
-| `true` | always P(bad) = 0.25, version `mock`, plus the policy decision, reason codes and rule set version | nothing; no ML packages |
-| `false` (default) | P(bad) from the trained pipeline, version from `metadata.json`, plus the policy decision, reason codes and rule set version | `model.joblib` and `metadata.json` in `MODEL_DIR` (default `models/`) |
+| `true` | always P(default) = 0.25, version `mock`, plus the policy decision, reason codes and rule set version | nothing; no ML packages |
+| `false` (default) | P(default) from the champion bundle, version from its manifest, plus the policy decision, reason codes and rule set version | `manifest.json` and `investor_credit_risk.joblib` in `MODEL_DIR` (default `models/investor`) |
 
-`/predict` also applies the credit rule set (RB-1.1) and returns `decision`, `reason_codes`,
-`rules_not_evaluated` and `rule_set_version`. The order is: an incomplete application (missing or
-invalid model fields, an unknown policy level, `installment_commitment` outside 1–4, age under 18)
-answers 422 with `detail.code = "INCOMPLETE_APPLICATION"`; a negative balance with a term over 24
-months (`NEGATIVE_BALANCE_LONG_TERM`) is rejected; a probability below the model's threshold
-(`metadata.json` `decision.threshold`, 0.5 for the mock) is approved; otherwise reason codes
-(`HIGH_LOAN_AMOUNT`, `LONG_TERM_LOAN`, `HIGH_INSTALMENT_NO_BUFFER`, `UNSTABLE_INCOME`,
-`NO_LIQUIDITY`) or an applicant under 25 (`YOUNG_APPLICANT_REVIEW`, a review trigger, not an adverse
-reason) send the application to a credit officer (`refer`), and the rest is rejected. The parameters
-live in `app/rules/rule_set.json` (`RULE_SET_PATH` points to another file); changing them needs no
-retraining. The rules read their own policy fields, sent beside the model inputs: `checking_status`,
-`savings_status`, `employment`, `installment_commitment`, `age`, `duration` and `credit_amount`
-(with the Kaggle model the first five are extra fields the model ignores). A rule whose fields are
-missing or not usable does not fire and is listed in `rules_not_evaluated`.
+The trained model takes the seven loan fields it was trained on:
+
+| Field | Value |
+|---|---|
+| `loan_issued_at` | ISO date or date-time, for example `2025-05-14` |
+| `issued_amount` | EUR, above 0 |
+| `initial_loan_duration` | whole months, 1 to 180 |
+| `initial_interest_rate` | yearly rate as a fraction between 0 and 1 (`0.18` for 18%) |
+| `combined_income` | monthly EUR, above 0; `null` or absent when unknown |
+| `country` | one of the training countries, for example `Finland`, `Estonia`, `Spain` |
+| `customer_risk_rating` | one of the training ratings, `AA` to `G` or `HR` |
+
+Country and rating are matched without regard to case against the `levels` stored in the bundle. A missing or invalid field answers 422 with `detail.code = "INCOMPLETE_APPLICATION"` and one message per field. If the model files cannot be loaded, the cause is logged, `/model/info` reports `ready: false` and `/predict` answers 503.
+
+`/predict` then applies the credit rule set RB-2.0 (`app/rules/rule_set.json`; `RULE_SET_PATH` points to another file, and changing it needs no retraining). Any of these reason codes sends the application to a credit officer (`refer`):
+
+| Code | Fires when |
+|---|---|
+| `HIGH_LOAN_AMOUNT` | `issued_amount` above 10,000 EUR |
+| `LONG_TERM_LOAN` | `initial_loan_duration` above 120 months |
+| `HIGH_RISK_RATING` | `customer_risk_rating` is `F`, `G` or `HR` |
+| `INCOME_UNKNOWN` | `combined_income` is `null` or absent (the model imputes it, a person should check it) |
+
+Without a reason code, a probability below the bundle's `cost_threshold` (0.5 for the mock) is approved and the rest is rejected. A rule whose field is missing or not usable (possible with the mock) does not fire and is listed in `rules_not_evaluated`.
 
 `/metrics` counts the policy beside the model metrics:
 
 - `credit_policy_decisions_total{rule_set_version, decision}`: decisions returned by `/predict`.
 - `credit_rule_hits_total{rule_set_version, code}`: reason codes returned, one count per code.
 
-The notebook model requires `credit_amount`, `duration`, `job`, `housing`, `saving_accounts`,
-`checking_account` and `purpose`. Use positive numbers for amount and duration, job codes 0–3 and
-`unknown` for missing accounts. The API checks categories against training metadata. The legacy
-OpenML model still accepts its original 13 fields. Swagger provides examples for both. If the model files cannot be loaded, the cause is logged, `/model/info` reports `ready: false` and `/predict` answers 503.
+The monitoring baseline follows the mode: the bundle's `monitoring` for the trained model, `monitoring/mock_baseline.json` for the mock. `MONITORING_BASELINE_PATH` overrides it.
 
-The monitoring baseline follows the mode: `models/monitoring_baseline.json` for the trained model, `monitoring/mock_baseline.json` for the mock. `MONITORING_BASELINE_PATH` overrides it.
-
-The image uses Python 3.12 and the pinned packages of `requirements-ml.txt` (without boto3), the versions the model was trained with. It contains `models/` as it is at build time, so pull the model first:
+The image uses Python 3.12 and the pinned packages of `requirements-ml.txt` (without boto3 and mlflow-skinny), the versions the model was trained with. It contains `models/investor/` as it is at build time, so pull the model first:
 
 ```powershell
 make pull-model
@@ -145,7 +118,7 @@ docker run --rm -p 127.0.0.1:8000:8000 credit-api                     # trained 
 docker run --rm -p 127.0.0.1:8000:8000 -e MOCK_MODEL=true credit-api  # mock
 ```
 
-CI builds the image with the model that the evaluation job pulled and checked. The deployment workflow pulls the same files and bakes them into the image on the server (see `deploy/README.md`).
+CI builds the image with the bundle that "Verify the investor champion" checked. The deployment workflow pulls the same bundle and bakes it into the image on the server (see `deploy/README.md`).
 
 ## API documentation
 
@@ -159,14 +132,15 @@ python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 
 Open [Swagger UI](http://127.0.0.1:8000/docs) and expand `POST /predict`. Click **Try it out**, select the
 **Mock model** example, and click **Execute**. The response includes a probability of `0.25`,
-`model_version: "mock"` and `decision: "approve"`. When serving the trained model, choose the **Trained model** example to fill all
-required fields. The [OpenAPI specification](http://127.0.0.1:8000/openapi.json) is available as JSON.
+`model_version: "mock"` and `decision: "refer"` with `INCOME_UNKNOWN`, because the example sends no income. When serving the trained
+model, choose the **Investor loan** example to fill all seven fields. The [OpenAPI specification](http://127.0.0.1:8000/openapi.json) is available as JSON.
 
 ## Credit risk interface
 
-The Streamlit interface calls `/health`, `/model/info`, and `/predict`. Its form opens with a sample applicant.
-Loan amounts can be entered in DM or VND. For VND, enter the VND-per-DM conversion rate. The interface
-converts and rounds the amount to DM before sending it to the model, which was trained on the German Credit dataset.
+The Streamlit interface calls `/health`, `/model/info`, and `/predict`. Its form opens with a sample loan and asks for
+the seven loan fields: issue date, amount in EUR, term in months, yearly interest rate in percent, monthly income
+(or "Chưa rõ thu nhập", which sends no income), country and risk rating. It shows the probability of default, the
+decision with its reasons, and the rule set version.
 From the repository root in PowerShell, install the interface dependencies and start FastAPI in mock mode.
 
 ```powershell
@@ -243,9 +217,9 @@ Once the API is `UP`, stop FastAPI and watch `CreditAPIDown` move from `pending`
 
 - `CreditFeatureDrift` checks whether the absolute z-score of a numeric feature stays above 1 for five minutes. FastAPI compares the mean of the latest 100 valid observations per feature within five minutes against its training mean and standard deviation. It publishes a score once it has at least 20 observations.
 - `CreditMedianPDHigh` checks the histogram estimate of median probability of default over the last ten minutes against `0.6`. It uses successful predictions for the active model and requires an estimated 20 or more predictions in that window.
-- `CreditApprovalRateDeviation` compares the ten-minute approval rate against the active model's training approval rate (D8). It requires an estimated 20 or more decisions and fires for a deviation greater than 15 percentage points. Here, an approval means the prediction's probability of default is below the model's decision threshold.
+- `CreditApprovalRateDeviation` compares the ten-minute approval rate against the active model's training approval rate. It requires an estimated 20 or more decisions and fires for a deviation greater than 15 percentage points. Here, an approval means the prediction's probability of default is below the model's decision threshold.
 
-Set `MONITORING_BASELINE_PATH` before starting FastAPI to enable drift and approval metrics. Use the [mock baseline](monitoring/mock_baseline.json) for the mock model. For a trained model, supply a JSON file in the same format with its exact model version, decision threshold, D8 approval rate computed with that threshold, and training mean and positive standard deviation for each numeric request feature to monitor.
+With the mock model, set `MONITORING_BASELINE_PATH` to the [mock baseline](monitoring/mock_baseline.json) before starting FastAPI to enable drift and approval metrics. The trained model needs nothing: the API builds the baseline from the bundle (its version, cost threshold, approval rate at that threshold, and the training mean and standard deviation of the four numeric inputs). A JSON file in the format of the mock baseline overrides it.
 
 ```powershell
 $env:MOCK_MODEL = "true"
@@ -256,7 +230,7 @@ python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 To exercise drift and approval alerts, wait for an initial scrape, then send ten predictions every 15 seconds for six minutes. The example duration below is six standard deviations above the mock training mean. The mock model's PD of 0.25 produces a 100% approval rate with the mock threshold of 0.5.
 
 ```powershell
-$body = '{"features":{"duration":30}}'
+$body = '{"features":{"initial_loan_duration":30}}'
 for ($batch = 0; $batch -lt 24; $batch++) {
     for ($i = 0; $i -lt 10; $i++) {
         Invoke-RestMethod 'http://127.0.0.1:8000/predict' -Method Post -ContentType 'application/json' -Body $body | Out-Null
