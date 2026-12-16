@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from app.prediction_metrics import MonitoringBaseline, PredictionMetrics
-from app.rules import RuleSet, check_application, decide, evaluate_rules, load_rule_set
+from app.rules import RuleSet, decide, evaluate_rules, load_rule_set
 from app.schemas import ModelInfo, PredictionRequest, PredictionResponse
 
 logger = logging.getLogger(__name__)
@@ -181,7 +181,7 @@ class PredictionService:
         self._check(features)
         score = self._model.predict(features)
         outcome = evaluate_rules(features, self.rule_set)
-        policy = decide(score.probability, self._model.threshold, outcome.hits, features.get("age"), self.rule_set)
+        policy = decide(score.probability, self._model.threshold, outcome.hits)
         prediction = PredictionResponse(
             probability=score.probability,
             model_version=score.model_version,
@@ -194,14 +194,7 @@ class PredictionService:
         return prediction
 
     def _check(self, features: dict[str, Any]) -> None:
-        """R0: the model's own input checks, then the rule set's, as one list without repeats."""
-        errors = []
+        """The model's own input checks (none in mock mode)."""
         validate = getattr(self._model, "validate", None)
         if validate is not None:
-            try:
-                validate(features)
-            except InvalidFeaturesError as exc:
-                errors = list(exc.errors)
-        errors += [error for error in check_application(features, self.rule_set) if error not in errors]
-        if errors:
-            raise InvalidFeaturesError(errors)
+            validate(features)
