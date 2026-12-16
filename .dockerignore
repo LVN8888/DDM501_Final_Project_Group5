@@ -14,8 +14,8 @@
 !app/**
 !ml/
 !ml/**
-!models/
-!models/investor/
+# Only the investor champion; models/.gitignore keeps models/ present for COPY when there is none yet.
+!models/.gitignore
 !models/investor/manifest.json
 !models/investor/investor_credit_risk.joblib
 **/__pycache__/

@@ -66,8 +66,10 @@ jobs:
           elif [ -f models/investor/manifest.json ]; then
             echo "present=true" >> "$GITHUB_OUTPUT"
           else
-            echo "present=false" >> "$GITHUB_OUTPUT"
-            echo "::warning::No models/investor/manifest.json on this commit: the API is ready only with MOCK_MODEL=true."
+            # Without a champion the new API is not ready, and replacing the running one would take the
+            # site down until the rollback. Stop before touching the server.
+            echo "::error::No models/investor/manifest.json on this commit: merge a promotion PR of the retrain workflow first (or deploy with scope pipeline)."
+            exit 1
           fi
 
       - if: steps.manifest.outputs.present == 'true'

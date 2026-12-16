@@ -48,7 +48,7 @@ def loan_fields() -> dict[str, Any]:
         features["loan_issued_at"] = st.date_input("Ngày giải ngân", value=date.today()).isoformat()
     with amount_col:
         features["issued_amount"] = st.number_input(
-            "Số tiền vay (EUR)", min_value=1.0, value=float(EXAMPLE["issued_amount"]), step=100.0
+            "Số tiền vay (EUR)", min_value=1.0, max_value=1_000_000.0, value=float(EXAMPLE["issued_amount"]), step=100.0
         )
     duration_col, rate_col = st.columns(2)
     with duration_col:

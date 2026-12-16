@@ -30,6 +30,10 @@ MOCK_BASELINE = Path("monitoring/mock_baseline.json")
 DATE = "loan_issued_at"
 CATEGORICAL = ("country", "customer_risk_rating")
 MAX_DURATION_MONTHS = 180
+# Bounds that keep the model's derived features (amount / income, issue month) finite and sensible.
+ISSUE_YEARS = (1990, 2100)
+MAX_AMOUNT = 1_000_000
+MIN_INCOME = 1
 
 
 class ModelNotReadyError(Exception):
@@ -101,9 +105,10 @@ def _date(value: Any) -> datetime | None:
         return None
     try:
         parsed = datetime.fromisoformat(value.strip())
-    except ValueError:
+        parsed = parsed.astimezone(UTC).replace(tzinfo=None) if parsed.tzinfo else parsed
+    except (ValueError, OverflowError):  # OverflowError: year 1 or 9999 shifted out of range by its offset
         return None
-    return parsed.astimezone(UTC).replace(tzinfo=None) if parsed.tzinfo else parsed
+    return parsed if ISSUE_YEARS[0] <= parsed.year <= ISSUE_YEARS[1] else None
 
 
 class TrainedModel:
@@ -155,9 +160,19 @@ class TrainedModel:
                 row[col] = value
 
         date = _date(features.get(DATE))
-        check(DATE, date is not None, "must be an ISO date such as 2025-06-01", date)
+        check(
+            DATE,
+            date is not None,
+            f"must be an ISO date such as 2025-06-01, years {ISSUE_YEARS[0]} to {ISSUE_YEARS[1]}",
+            date,
+        )
         amount = _number(features.get("issued_amount"))
-        check("issued_amount", amount is not None and amount > 0, "must be a positive number", amount)
+        check(
+            "issued_amount",
+            amount is not None and 0 < amount <= MAX_AMOUNT,
+            f"must be a positive number up to {MAX_AMOUNT}",
+            amount,
+        )
         months = _number(features.get("initial_loan_duration"))
         check(
             "initial_loan_duration",
@@ -172,7 +187,12 @@ class TrainedModel:
             row["combined_income"] = float("nan")
         else:
             income = _number(income)
-            check("combined_income", income is not None and income > 0, "must be a positive number or null", income)
+            check(
+                "combined_income",
+                income is not None and income >= MIN_INCOME,
+                f"must be a number of at least {MIN_INCOME} or null",
+                income,
+            )
         for col in CATEGORICAL:
             value = features.get(col)
             text = value.strip() if isinstance(value, str) else ""

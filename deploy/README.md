@@ -66,7 +66,7 @@ Read a password back with, for example, `grep ^MLFLOW_BASIC_AUTH_PASSWORD ~/cred
 4. runs `remote-deploy.sh`, which builds the image with the model inside, then checks the health and that `/model/info` is `ready` (automatic rollback), and checks the public health URL;
 5. deletes the key from the runner.
 
-The API serves the trained model unless `MOCK_MODEL=true` is set in `shared/.env`. A commit without `models/investor/manifest.json` (or a model that fails to load) is not ready with `MOCK_MODEL=false`, so the deployment rolls back. Rolling back to an older commit also brings back that commit's model.
+The API serves the trained model unless `MOCK_MODEL=true` is set in `shared/.env`. A commit without `models/investor/manifest.json` is not deployed: the workflow fails before it touches the server, so the running release keeps serving. A model that fails to load is not ready with `MOCK_MODEL=false`, so the deployment rolls back. Rolling back to an older commit also brings back that commit's model.
 
 Only one deployment runs at a time; a second one waits for the first to finish.
 

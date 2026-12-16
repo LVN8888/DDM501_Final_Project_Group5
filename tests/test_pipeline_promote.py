@@ -7,6 +7,7 @@ import base64
 import hashlib
 import io
 import json
+import os
 import tempfile
 import unittest
 import urllib.error
@@ -294,6 +295,17 @@ class VerifyTests(unittest.TestCase):
         models_only.put_bytes(result()["model_key"], self.bundle)
         self.assertEqual(self.cli(self.manifest(), "--pull", store=models_only), (0, self.bundle))
         self.assertEqual(self.cli(self.manifest(sha256="00" * 32), "--pull", store=models_only), (1, None))
+
+    def test_cli_reads_r2_settings_from_the_dotenv_file(self):  # make pull-model on a laptop
+        with tempfile.TemporaryDirectory() as root, patch.dict(os.environ, clear=False) as env:
+            env.pop("R2_BUCKET", None)
+            (Path(root) / ".env").write_text("R2_BUCKET=from-dotenv\n", encoding="utf-8")
+            with patch("pipeline.verify.ROOT", Path(root)), patch("pipeline.verify.R2Store") as store:
+                store.return_value = self.store
+                manifest_path = Path(root) / "manifest.json"
+                manifest_path.write_text(json.dumps(self.manifest()), encoding="utf-8")
+                verify_main(["--manifest", str(manifest_path), "--pull", str(Path(root) / "bundle.joblib")])
+            self.assertEqual(store.call_args.args[0]["R2_BUCKET"], "from-dotenv")
 
 
 if __name__ == "__main__":
