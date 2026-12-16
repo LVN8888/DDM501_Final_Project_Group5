@@ -60,17 +60,17 @@ Read a password back with, for example, `grep ^MLFLOW_BASIC_AUTH_PASSWORD ~/cred
 
 `.github/workflows/deploy.yml` is called by two jobs of the "Credit Risk API CI/CD" workflow: "Deploy" (scope `full`, described here) and "Deploy the retraining stack" (scope `pipeline`, below). "Deploy" is the last job. It runs on a push to `main` that changes something the server runs (the API, the model, the images, the UI, `monitoring/` or `deploy/`), once the checks that change needs have passed. A push that only changes documentation, `experiments/` or the EDA notebook is not deployed. The workflow can also be started by hand from the Actions tab ("Deploy to the server", Run workflow) with any commit, which is how to roll back. It:
 
-1. pulls the model named in `models/manifest.json` from R2 and checks every file's sha256 (repository secrets `R2_*`; the server never holds R2 credentials);
+1. pulls the investor `@champion` named in `models/investor/manifest.json` from R2 and checks its sha256 (repository secrets `R2_*`; the API never reads R2);
 2. loads the deploy key and the pinned host keys from secrets (the connection fails if the server's host key is different);
-3. uploads `git archive` of the commit and the model files to `~/credit-risk/releases/<commit>`;
+3. uploads `git archive` of the commit and the bundle (`models/investor/investor_credit_risk.joblib`) to `~/credit-risk/releases/<commit>`;
 4. runs `remote-deploy.sh`, which builds the image with the model inside, then checks the health and that `/model/info` is `ready` (automatic rollback), and checks the public health URL;
 5. deletes the key from the runner.
 
-The API serves the trained model unless `MOCK_MODEL=true` is set in `shared/.env`. A commit without `models/manifest.json` (or a model that fails to load) is not ready with `MOCK_MODEL=false`, so the deployment rolls back. Rolling back to an older commit also brings back that commit's model.
+The API serves the trained model unless `MOCK_MODEL=true` is set in `shared/.env`. A commit without `models/investor/manifest.json` (or a model that fails to load) is not ready with `MOCK_MODEL=false`, so the deployment rolls back. Rolling back to an older commit also brings back that commit's model.
 
 Only one deployment runs at a time; a second one waits for the first to finish.
 
-"Deploy the retraining stack" runs on a push to `main` that changes the trainer (`pipeline/`, `ml/`, `requirements-ml.txt`, `Dockerfile.trainer`), `monitoring/` or `deploy/`, once lint, the API and monitoring checks, the trainer image job and the retraining pipeline tests have passed. It does not wait for the API's model checks, so a registered model the API cannot serve does not hold back retraining. It uploads the commit without model files and runs `remote-deploy.sh <release> --pipeline-only`; the public health check is skipped. To run it by hand: "Deploy to the server", Run workflow, scope `pipeline`.
+"Deploy the retraining stack" runs on a push to `main` that changes the trainer (`pipeline/`, `ml/`, `requirements-ml.txt`, `Dockerfile.trainer`), `monitoring/` or `deploy/`, once lint, the API and monitoring checks, the trainer image job and the retraining pipeline tests have passed. It does not wait for the API's model checks, so a champion the API cannot serve does not hold back retraining. It uploads the commit without model files and runs `remote-deploy.sh <release> --pipeline-only`; the public health check is skipped. To run it by hand: "Deploy to the server", Run workflow, scope `pipeline`.
 
 ### One-time setup
 

@@ -3,7 +3,7 @@ name: Deploy to the server
 # Called by "Credit Risk API CI/CD" on pushes to main that change something the server runs, once
 # the needed checks passed: job "Deploy" (scope full) and job "Deploy the retraining stack" (scope
 # pipeline). Manual run (Actions tab): deploy any commit, e.g. an older one to roll back.
-#   full      the API with its registered model, the UI, monitoring, then the retraining stack
+#   full      the API with the investor @champion, the UI, monitoring, then the retraining stack
 #   pipeline  the retraining stack (MLflow, Pushgateway, trainer image) and monitoring only; the API,
 #             its model and the UI stay as they are
 on:
@@ -63,32 +63,34 @@ jobs:
           if [ "$SCOPE" = pipeline ]; then
             echo "present=false" >> "$GITHUB_OUTPUT"
             echo "Retraining stack only: the API, its model and the UI are not touched." >> "$GITHUB_STEP_SUMMARY"
-          elif [ -f models/manifest.json ]; then
+          elif [ -f models/investor/manifest.json ]; then
             echo "present=true" >> "$GITHUB_OUTPUT"
-            echo "python=$(jq -r '.environment.python' models/manifest.json)" >> "$GITHUB_OUTPUT"
           else
             echo "present=false" >> "$GITHUB_OUTPUT"
-            echo "::warning::No models/manifest.json on this commit: the API is ready only with MOCK_MODEL=true."
+            echo "::warning::No models/investor/manifest.json on this commit: the API is ready only with MOCK_MODEL=true."
           fi
 
       - if: steps.manifest.outputs.present == 'true'
         uses: actions/setup-python@v6.3.0
         with:
-          python-version: ${{ steps.manifest.outputs.python }}
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: requirements-ml.txt
 
-      # The model files go into the release and are baked into the image on the server,
-      # so the server never holds R2 credentials. `pull` checks every file's sha256.
+      # The bundle goes into the release and is baked into the image on the server, so the API
+      # never reads R2. `--pull` checks its sha256 against the manifest.
       - if: steps.manifest.outputs.present == 'true'
-        name: Pull the registered model from R2
+        name: Pull the champion from R2
         env:
           R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
           R2_BUCKET: ${{ secrets.R2_BUCKET }}
         run: |
-          python -m pip install "$(grep '^boto3==' requirements-ml.txt)"
-          python -m ml.registry pull
-          jq -r '"Model `\(.model_version)`"' models/manifest.json >> "$GITHUB_STEP_SUMMARY"
+          python -m pip install -r requirements-ml.txt
+          python -m pipeline.verify --manifest models/investor/manifest.json \
+            --pull models/investor/investor_credit_risk.joblib
+          jq -r '"Model `\(.model_version)`"' models/investor/manifest.json >> "$GITHUB_STEP_SUMMARY"
 
       - name: Load the deploy key
         env:
@@ -130,8 +132,8 @@ jobs:
             | ssh server "mkdir -p ~/credit-risk/releases/$release && tar -xf - -C ~/credit-risk/releases/$release"
           if [ "$MODEL_PULLED" = true ]; then
             # shellcheck disable=SC2029  # $release is meant to expand here, on the runner
-            tar -cf - -C models model.joblib metadata.json monitoring_baseline.json \
-              | ssh server "tar -xf - -C ~/credit-risk/releases/$release/models"
+            tar -cf - -C models/investor investor_credit_risk.joblib \
+              | ssh server "mkdir -p ~/credit-risk/releases/$release/models/investor && tar -xf - -C ~/credit-risk/releases/$release/models/investor"
           fi
         env:
           MODEL_PULLED: ${{ steps.manifest.outputs.present }}

@@ -17,12 +17,15 @@ expect() {  # expect "<changed paths>" "<job>=<value>" ...
   done
 }
 
-expect "models/investor/manifest.json" investor_model=true ml_tests=false pipeline=false deploy=false image=false
+# The manifest names the @champion the API serves: re-score it, rebuild the image with it and deploy it.
+expect "models/investor/manifest.json" investor_model=true image=true deploy=true ml_tests=false pipeline=false
 expect "pipeline/retrain.py" pipeline=true pipeline_tests=true ml_tests=false investor_model=false deploy=true
 expect "Dockerfile.trainer" pipeline=true pipeline_tests=true deploy=true
 expect "tests/test_pipeline_retrain.py" pipeline_tests=true deploy=false
 expect "ml/run.py" ml_tests=true pipeline=true pipeline_tests=true investor_model=false
-expect "models/manifest.json" ml_tests=true investor_model=false image=true
+expect "tests/test_serving.py" ml_tests=true image=true
+expect "tests/serving_fixtures.py" ml_tests=true
+expect "models/manifest.json" ml_tests=false image=false deploy=false
 expect "README.md" api_tests=false ml_tests=false pipeline=false pipeline_tests=false investor_model=false deploy=false
 expect ".github/workflows/retrain.yml" pipeline=true pipeline_tests=true deploy=false
 expect ".github/scripts/changed-areas.sh" investor_model=true pipeline_tests=true
