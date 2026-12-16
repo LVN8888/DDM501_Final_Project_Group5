@@ -10,19 +10,29 @@ from prometheus_client.parser import text_string_to_metric_families
 
 from app.main import app, get_prediction_service
 from app.schemas import ModelInfo
-from app.service import MockModel, ModelScore, PredictionService, UnconfiguredModel, create_model
+from app.service import (
+    InvalidFeaturesError,
+    MockModel,
+    ModelScore,
+    PredictionService,
+    UnconfiguredModel,
+    create_model,
+)
 
-ALL_NOT_EVALUATED = [
-    "NEGATIVE_BALANCE_LONG_TERM", "HIGH_LOAN_AMOUNT", "LONG_TERM_LOAN", "HIGH_INSTALMENT_NO_BUFFER",
-    "UNSTABLE_INCOME", "NO_LIQUIDITY", "YOUNG_APPLICANT_REVIEW",
-]
+ALL_NOT_EVALUATED = ["HIGH_LOAN_AMOUNT", "LONG_TERM_LOAN", "HIGH_RISK_RATING"]
 
 
-def policy_body(model_version, rules_not_evaluated, probability=0.25, decision="approve", reason_codes=()):
+def policy_body(
+    model_version, rules_not_evaluated, probability=0.25, decision="refer", reason_codes=("INCOME_UNKNOWN",)
+):
+    """Without combined_income the application is referred with INCOME_UNKNOWN (rule set RB-2.0)."""
     return {
-        "probability": probability, "model_version": model_version, "decision": decision,
-        "reason_codes": list(reason_codes), "rules_not_evaluated": rules_not_evaluated,
-        "rule_set_version": "RB-1.1",
+        "probability": probability,
+        "model_version": model_version,
+        "decision": decision,
+        "reason_codes": list(reason_codes),
+        "rules_not_evaluated": rules_not_evaluated,
+        "rule_set_version": "RB-2.0",
     }
 
 
@@ -75,6 +85,13 @@ class FakeModel:
 
     def predict(self, features):
         return ModelScore(self.probability, "test")
+
+
+class ValidatingModel(FakeModel):
+    """A model whose own input checks refuse every request."""
+
+    def validate(self, features):
+        raise InvalidFeaturesError(["issued_amount: required", "country: 'Germany' is not one of ['Finland']"])
 
 
 class ApiTests(unittest.TestCase):
@@ -141,19 +158,19 @@ class ApiTests(unittest.TestCase):
         pd_count = ("credit_model_pd_count", version)
         training_rate = ("credit_training_approval_rate", version)
         approved = ("credit_approval_decisions_total", version | {("decision", "approved")})
-        drift = ("credit_feature_drift_z_score", version | {("feature", "duration")})
+        drift = ("credit_feature_drift_z_score", version | {("feature", "initial_loan_duration")})
 
         with patch.dict(os.environ, {"MOCK_MODEL": "true", "MONITORING_BASELINE_PATH": str(baseline_path)}):
             with patch("app.prediction_metrics.monotonic", return_value=10):
                 self.assertEqual(self.scrape_metrics()[pd_count], 0)
-                asyncio.run(request("POST", "/predict", {"features": {"duration": True}}))
+                asyncio.run(request("POST", "/predict", {"features": {"initial_loan_duration": True}}))
                 for _ in range(19):
-                    result = asyncio.run(request("POST", "/predict", {"features": {"duration": 30}}))
+                    result = asyncio.run(request("POST", "/predict", {"features": {"initial_loan_duration": 30}}))
                     expected = policy_body("mock", [c for c in ALL_NOT_EVALUATED if c != "LONG_TERM_LOAN"])
                     self.assertEqual(result, (200, expected))
                 self.assertNotIn(drift, self.scrape_metrics())
 
-                asyncio.run(request("POST", "/predict", {"features": {"duration": 30}}))
+                asyncio.run(request("POST", "/predict", {"features": {"initial_loan_duration": 30}}))
                 samples = self.scrape_metrics()
                 self.assertEqual(samples[pd_count], 21)
                 self.assertEqual(samples[approved], 21)
@@ -165,16 +182,16 @@ class ApiTests(unittest.TestCase):
 
     def test_policy_decisions_and_rule_hits_are_counted(self):
         app.dependency_overrides[get_prediction_service] = provide(PredictionService(FakeModel(0.7)))
-        asyncio.run(request("POST", "/predict", {"features": {"employment": "<1", "age": 35}}))
-        asyncio.run(request("POST", "/predict", {"features": {"age": 40}}))
+        asyncio.run(request("POST", "/predict", {"features": {"combined_income": 900, "customer_risk_rating": "G"}}))
+        asyncio.run(request("POST", "/predict", {"features": {"combined_income": 900}}))
         samples = self.scrape_metrics()
 
         def key(name, **labels):
-            return name, frozenset({"rule_set_version": "RB-1.1", **labels}.items())
+            return name, frozenset({"rule_set_version": "RB-2.0", **labels}.items())
 
         self.assertEqual(samples[key("credit_policy_decisions_total", decision="refer")], 1)
         self.assertEqual(samples[key("credit_policy_decisions_total", decision="reject")], 1)
-        self.assertEqual(samples[key("credit_rule_hits_total", code="UNSTABLE_INCOME")], 1)
+        self.assertEqual(samples[key("credit_rule_hits_total", code="HIGH_RISK_RATING")], 1)
 
     def test_model_is_not_ready(self):
         status, body = asyncio.run(request("GET", "/model/info"))
@@ -198,11 +215,11 @@ class ApiTests(unittest.TestCase):
 
     def test_decision_branches(self):
         cases = [
-            ({"checking_status": "< 0 DM", "duration": 30}, 0.1, "reject", ["NEGATIVE_BALANCE_LONG_TERM"]),
-            ({"employment": "<1", "age": 35}, 0.7, "refer", ["UNSTABLE_INCOME"]),
-            ({"age": 22}, 0.7, "refer", ["YOUNG_APPLICANT_REVIEW"]),
-            ({"age": 40}, 0.7, "reject", []),
-            ({"employment": "<1"}, 0.1, "approve", ["UNSTABLE_INCOME"]),
+            ({"combined_income": 900}, 0.1, "approve", []),
+            ({"combined_income": 900}, 0.7, "reject", []),
+            ({"combined_income": 900, "issued_amount": 20000}, 0.1, "refer", ["HIGH_LOAN_AMOUNT"]),
+            ({"combined_income": 900, "initial_loan_duration": 150}, 0.7, "refer", ["LONG_TERM_LOAN"]),
+            ({"country": "Finland"}, 0.1, "refer", ["INCOME_UNKNOWN"]),
         ]
         for features, probability, decision, codes in cases:
             with self.subTest(features=features, probability=probability):
@@ -211,26 +228,23 @@ class ApiTests(unittest.TestCase):
                 self.assertEqual(status, 200)
                 self.assertEqual((body["decision"], body["reason_codes"]), (decision, codes))
 
-    def test_r0_returns_the_application(self):
-        app.dependency_overrides[get_prediction_service] = lambda: PredictionService(FakeModel())
-        status, body = asyncio.run(request("POST", "/predict", {"features": {"age": 17}}))
+    def test_model_input_errors_return_the_application(self):
+        app.dependency_overrides[get_prediction_service] = lambda: PredictionService(ValidatingModel())
+        status, body = asyncio.run(request("POST", "/predict", {"features": {"country": "Germany"}}))
         self.assertEqual(status, 422)
         self.assertEqual(
             body["detail"],
-            {"code": "INCOMPLETE_APPLICATION", "errors": ["age: must be at least 18"], "rule_set_version": "RB-1.1"},
+            {
+                "code": "INCOMPLETE_APPLICATION",
+                "errors": ["issued_amount: required", "country: 'Germany' is not one of ['Finland']"],
+                "rule_set_version": "RB-2.0",
+            },
         )
-
-    def test_non_finite_or_huge_policy_numbers_are_returned_not_crashed(self):
-        app.dependency_overrides[get_prediction_service] = provide(PredictionService(MockModel()))
-        for features in ({"age": float("nan")}, {"installment_commitment": 10**400}):
-            with self.subTest(features=features):
-                status, body = asyncio.run(request("POST", "/predict", {"features": features}))
-                self.assertEqual(status, 422)
-                self.assertEqual(body["detail"]["code"], "INCOMPLETE_APPLICATION")
 
     def test_wrong_types_in_mock_mode_are_scored(self):
         app.dependency_overrides[get_prediction_service] = lambda: PredictionService(MockModel())
-        status, body = asyncio.run(request("POST", "/predict", {"features": {"age": True, "duration": "long"}}))
+        features = {"combined_income": True, "initial_loan_duration": "long"}
+        status, body = asyncio.run(request("POST", "/predict", {"features": features}))
         self.assertEqual(status, 200)
         self.assertEqual(body["decision"], "approve")
 
@@ -239,7 +253,7 @@ class ApiTests(unittest.TestCase):
         status, info = asyncio.run(request("GET", "/model/info"))
         self.assertEqual(status, 200)
         self.assertEqual(info, {"ready": True, "name": "mock-model", "version": "mock"})
-        status, body = asyncio.run(request("POST", "/predict", {"features": {"credit_amount": 2500}}))
+        status, body = asyncio.run(request("POST", "/predict", {"features": {"issued_amount": 2500}}))
         self.assertEqual(status, 200)
         self.assertEqual(body, policy_body("mock", [c for c in ALL_NOT_EVALUATED if c != "HIGH_LOAN_AMOUNT"]))
 
