@@ -1,5 +1,8 @@
 """One retraining run end to end: fake R2 (MemoryStore), a temporary MLflow file store, synthetic loans."""
 
+import tests.requires_ml  # noqa: F401  (skips this module when requirements-ml.txt is missing)
+
+# isort: split
 import hashlib
 import importlib.util
 import io

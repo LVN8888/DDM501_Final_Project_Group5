@@ -1,5 +1,8 @@
 """MLflow tracking of the investor workflow, on synthetic data and a temporary local store."""
 
+import tests.requires_ml  # noqa: F401  (skips this module when requirements-ml.txt is missing)
+
+# isort: split
 import importlib.util
 import os
 import tempfile

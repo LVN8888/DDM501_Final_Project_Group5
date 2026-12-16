@@ -1,5 +1,8 @@
 """Promotion PR content, the GitHub calls behind it, and the CI check of the investor manifest."""
 
+import tests.requires_ml  # noqa: F401  (skips this module when requirements-ml.txt is missing)
+
+# isort: split
 import base64
 import hashlib
 import io
