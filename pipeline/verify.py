@@ -18,6 +18,7 @@ import joblib
 import pandas as pd
 
 from ml import tracking
+from ml.config import ROOT
 from ml.split import prepare_loans, split_loans
 from pipeline.compare import score
 from pipeline.datasets import DATASETS
@@ -79,6 +80,7 @@ def main(argv=None) -> int:
     mode.add_argument("--save", type=Path, metavar="PATH", help="after a clean re-score, write the bundle here")
     mode.add_argument("--pull", type=Path, metavar="PATH", help="write the bundle here after its sha256 check only")
     args = parser.parse_args(argv)
+    tracking.load_env_file(ROOT / ".env")  # R2 and MLflow settings on a laptop; CI sets them itself
     manifest = json.loads(args.manifest.read_text(encoding="utf-8"))
     if args.set_champion:
         set_champion(manifest)
