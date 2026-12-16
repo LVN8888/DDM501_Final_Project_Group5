@@ -219,11 +219,10 @@ Once the API is `UP`, stop FastAPI and watch `CreditAPIDown` move from `pending`
 - `CreditMedianPDHigh` checks the histogram estimate of median probability of default over the last ten minutes against `0.6`. It uses successful predictions for the active model and requires an estimated 20 or more predictions in that window.
 - `CreditApprovalRateDeviation` compares the ten-minute approval rate against the active model's training approval rate. It requires an estimated 20 or more decisions and fires for a deviation greater than 15 percentage points. Here, an approval means the prediction's probability of default is below the model's decision threshold.
 
-With the mock model, set `MONITORING_BASELINE_PATH` to the [mock baseline](monitoring/mock_baseline.json) before starting FastAPI to enable drift and approval metrics. The trained model needs nothing: the API builds the baseline from the bundle (its version, cost threshold, approval rate at that threshold, and the training mean and standard deviation of the four numeric inputs). A JSON file in the format of the mock baseline overrides it.
+Drift and approval metrics need no setting. The mock model uses the [mock baseline](monitoring/mock_baseline.json); the trained model's baseline is built from its bundle (its version, cost threshold, approval rate at that threshold, and the training mean and standard deviation of the four numeric inputs). To use another baseline, set `MONITORING_BASELINE_PATH` to a JSON file in the format of the mock baseline before starting FastAPI.
 
 ```powershell
 $env:MOCK_MODEL = "true"
-$env:MONITORING_BASELINE_PATH = "monitoring/mock_baseline.json"
 python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
