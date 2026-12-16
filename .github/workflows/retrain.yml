@@ -58,10 +58,11 @@ jobs:
           if [ "$RELEASE_NEXT" = true ]; then args+=(--release-next); fi
           python -m pipeline.retrain "${args[@]}"
 
+  # Runs every time: with work it starts the trainer; without work it only records a healthy idle
+  # day (status no_batch) in the Pushgateway, so CreditRetrainStale stays quiet.
   train:
-    name: Train on the server
+    name: Run on the server
     needs: scan
-    if: needs.scan.outputs.work == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     environment: production  # holds the DEPLOY_* secrets
@@ -99,7 +100,21 @@ jobs:
           chmod 600 ~/.ssh/config
           ssh server true
 
+      - name: No work today, record a healthy idle day
+        if: needs.scan.outputs.work != 'true'
+        uses: actions/checkout@v6.0.2
+        with:
+          persist-credentials: false
+          sparse-checkout: pipeline
+      - name: Push the heartbeat to the Pushgateway
+        if: needs.scan.outputs.work != 'true'
+        run: |
+          python3 -m pipeline.metrics --heartbeat \
+            | ssh server 'curl -fsS --data-binary @- http://127.0.0.1:9091/metrics/job/investor_retrain'
+          echo "### Retraining: no batch waiting, nothing to train" >> "$GITHUB_STEP_SUMMARY"
+
       - name: Run the trainer job (release, ingest, train, compare)
+        if: needs.scan.outputs.work == 'true'
         env:
           RELEASE_NEXT: ${{ inputs.release_next || false }}
         run: |
@@ -119,6 +134,7 @@ jobs:
           scp server:/tmp/credit-risk-retrain/result.json result.json
 
       - name: Read the result
+        if: needs.scan.outputs.work == 'true'
         id: result
         run: |
           status="$(jq -r '.status' result.json)"
@@ -131,7 +147,8 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - uses: actions/upload-artifact@v4.6.2
+      - if: needs.scan.outputs.work == 'true'
+        uses: actions/upload-artifact@v4.6.2
         with:
           name: retrain-result
           path: result.json
@@ -139,6 +156,7 @@ jobs:
           retention-days: 30
 
       - name: Fail on a rejected batch or a failed run
+        if: needs.scan.outputs.work == 'true'
         run: |
           if [ "$TRAINER_EXIT" != 0 ]; then
             echo "::error::trainer exited $TRAINER_EXIT: $(jq -r '.status + " " + (.error // "")' result.json)"

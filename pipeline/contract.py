@@ -12,10 +12,21 @@ def _numeric_problem(values: pd.Series) -> bool:
     return bool((pd.to_numeric(values, errors="coerce").isna() & values.notna()).any())
 
 
+def _kind(values: pd.Series) -> str:
+    if pd.api.types.is_datetime64_any_dtype(values):
+        return "date"
+    return "number" if pd.api.types.is_numeric_dtype(values) else "text"
+
+
 def check_batch(batch: pd.DataFrame, latest: pd.DataFrame) -> list[str]:
     problems = []
     if missing := [column for column in REQUIRED if column not in batch.columns]:
         problems.append(f"missing column(s): {', '.join(missing)}")
+
+    # Values that parse but are stored as text would turn the next data version's column into text.
+    for column in [c for c in REQUIRED if c in batch.columns and c in latest.columns]:
+        if (got := _kind(batch[column])) != (want := _kind(latest[column])):
+            problems.append(f"{column} is stored as {got} ({batch[column].dtype}), the data has {want}")
 
     for column in [c for c in [*NUMERIC, LOAN_TARGET, "excel_row"] if c in batch.columns]:
         if _numeric_problem(batch[column]):

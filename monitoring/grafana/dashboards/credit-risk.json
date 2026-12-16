@@ -479,7 +479,7 @@
     {
       "id": 9,
       "title": "Since last successful retraining",
-      "description": "Age of the newest run that ended in no_batch, already_ingested, promote or keep_champion. CreditRetrainStale fires after two days.",
+      "description": "Age of the newest run that ended in no_batch, promote or keep_champion (an idle day counts as no_batch). CreditRetrainStale fires after two days.",
       "type": "stat",
       "datasource": {
         "type": "prometheus",
@@ -541,7 +541,7 @@
     {
       "id": 10,
       "title": "Last retraining status",
-      "description": "Status of the newest run: no_batch, rejected, already_ingested, promote, keep_champion or failed.",
+      "description": "Status of the newest run: no_batch, rejected, promote, keep_champion or failed.",
       "type": "stat",
       "datasource": {
         "type": "prometheus",

@@ -69,7 +69,8 @@ groups:
   - name: credit-retraining
     rules:
       # The retraining job (pipeline/retrain.py) pushes to the Pushgateway on every run; only
-      # no_batch, already_ingested, promote and keep_champion refresh the success timestamp.
+      # no_batch (also pushed by the workflow on a day without work), promote and keep_champion
+      # refresh the success timestamp.
       - alert: CreditRetrainStale
         expr: |
           time() - max by (job) (retrain_last_success_timestamp_seconds{job="investor_retrain"}) > 2 * 86400

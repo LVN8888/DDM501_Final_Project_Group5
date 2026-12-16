@@ -3,6 +3,7 @@
 import unittest
 
 import numpy as np
+import pandas as pd
 
 from ml.config import LOAN_TARGET
 from pipeline.contract import check_batch
@@ -29,6 +30,19 @@ class ContractTests(unittest.TestCase):
         batch = self.batch.astype({"issued_amount": object})
         batch.loc[3, "issued_amount"] = "abc"
         self.assertProblem(check_batch(batch, self.latest), "not numeric")
+
+    def test_numbers_and_dates_stored_as_text(self):
+        batch = self.batch.astype({"issued_amount": str, "loan_issued_at": str})
+        problems = check_batch(batch, self.latest)
+        self.assertProblem(problems, "issued_amount is stored as")
+        self.assertProblem(problems, "loan_issued_at is stored as")
+
+    def test_valid_batch_concatenates_into_a_writable_version(self):
+        from pipeline.datasets import write_version
+        from pipeline.storage import MemoryStore
+
+        combined = pd.concat([self.latest, self.batch[self.latest.columns]], ignore_index=True)
+        write_version(MemoryStore(), 2, combined, parent=None, batch=None)
 
     def test_two_months(self):
         batch = self.batch.copy()

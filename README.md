@@ -41,7 +41,7 @@ bash tests/test_changed_areas.sh   # the filter's own cases, also run by "Find w
 
 `.github/workflows/retrain.yml` runs every day at 05:00 Vietnam time and from the Actions tab ("Retrain the investor model", with the option to release the next held-back month first):
 
-1. **Scan** (runner, read-only R2 and MLflow): is there a batch in `pipeline/investor/landing/`, a release asked for, or no `@champion` yet? If not, the run stops.
+1. **Scan** (runner, read-only R2 and MLflow): is there a batch in `pipeline/investor/landing/`, a release asked for, or no `@champion` yet? If not, the run only records a healthy idle day (status `no_batch`) in the Pushgateway.
 2. **Train** (server, over SSH): `docker compose --profile jobs run --rm trainer` runs `python -m pipeline.retrain`. It checks the batch against the data contract (a broken batch goes to `rejected/` and the job turns red), writes the next data version, trains with `ml.run`, scores the new model and `@champion` on the same holdout and decides: promote when the cost drops at least 1% and AP drops at most 0.01. A winner is uploaded to R2 and gets the MLflow alias `@challenger`. Every run is logged in MLflow and pushes metrics to Grafana (row "Retraining"); `CreditRetrainStale` alerts on Zalo after two days without a successful run.
 3. **Promote**: opens the PR "Promote investor model <version>" that changes only `models/investor/manifest.json`, with a champion vs challenger table, using the `PIPELINE_PR_TOKEN` secret (a teammate's approval is still required). CI re-scores it ("Investor model manifest"); merging it sets `@champion`. The API keeps serving its current model.
 

@@ -163,7 +163,7 @@ class RetrainTests(unittest.TestCase):
         self.assertNotIn("challenger", self.client.get_registered_model(tracking.REGISTERED_MODEL).aliases)
         self.assertEqual(latest_version(self.store), 2)
 
-    def test_rerun_after_crash_skips_ingested_batch(self):
+    def test_rerun_after_crash_trains_the_ingested_version(self):
         from pipeline.datasets import write_version
 
         june = self.store.get_bytes(f"{P}source/2025-06.parquet")
@@ -171,7 +171,9 @@ class RetrainTests(unittest.TestCase):
         write_version(self.store, 2, pd.concat([v1, pd.read_parquet(io.BytesIO(june))]), parent=1, batch="2025-06")
         self.land("2025-06")  # crashed after writing v2, before moving the batch
         result = self.retrain()
-        self.assertEqual(result["status"], "already_ingested")
+        self.assertEqual(result["status"], "promote")  # no champion: the crash must not skip training v2
+        self.assertEqual((result["data_version"], result["batch"], result["trigger"]), (2, "2025-06", "batch"))
+        self.assertEqual(latest_version(self.store), 2)  # no v3 with the same rows
         self.assertEqual(self.store.list(f"{P}landing/"), [])
         self.assertTrue(self.store.exists(f"{P}processed/2025-06.parquet"))
         self.assertEqual(self.store.list(f"{P}rejected/"), [])

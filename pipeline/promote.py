@@ -165,7 +165,8 @@ def open_pr(api, result: dict, manifest: dict, *, run_url: str = "", mlflow_url:
     branch = f"{BRANCH_PREFIX}{result['version']}"
     title = f"Promote investor model {result['version']}"
     body = pr_body(result, run_url, mlflow_url)
-    api.create_or_update_branch(branch, api.get_ref(BASE))
+    if api.get_ref(branch) is None:  # resetting an open PR's head to main would make GitHub close it
+        api.create_or_update_branch(branch, api.get_ref(BASE))
     content = (json.dumps(manifest, indent=2) + "\n").encode()
     api.put_file(branch, MANIFEST_PATH, content, title)
     open_prs = api.find_open_prs(BRANCH_PREFIX)

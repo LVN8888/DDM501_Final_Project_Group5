@@ -152,6 +152,10 @@ class OpenPrTests(unittest.TestCase):
         self.assertNotIn("create_pr", [call[0] for call in api.calls])
         self.assertIn(("update_pr", 7, f"Promote investor model {res['version']}"), api.calls)
         self.assertNotIn(("close", 7), api.calls)
+        # resetting the head to main's commit would make GitHub close the PR: only add a commit
+        self.assertNotIn("branch", [call[0] for call in api.calls])
+        self.assertEqual(api.refs[branch], "oldsha")
+        self.assertIn("file", [call[0] for call in api.calls])
 
     def test_open_pr_closes_older_promotions(self):
         older = [

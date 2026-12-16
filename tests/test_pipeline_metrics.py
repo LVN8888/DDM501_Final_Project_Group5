@@ -42,6 +42,28 @@ class RenderTests(unittest.TestCase):
         self.assertNotIn("retrain_holdout_cost", text)
 
 
+class HeartbeatTests(unittest.TestCase):
+    def test_heartbeat_marks_an_idle_day_as_success_without_run_metrics(self):
+        from pipeline.metrics import heartbeat
+
+        text = heartbeat()
+        self.assertIn('retrain_last_run_timestamp_seconds{status="no_batch"}', text)
+        self.assertIn("retrain_last_success_timestamp_seconds", text)
+        for name in ("retrain_duration_seconds", "retrain_dataset_rows", "retrain_holdout", "retrain_promoted"):
+            self.assertNotIn(name, text)
+
+    def test_cli_prints_heartbeat(self):
+        import contextlib
+        import io
+
+        from pipeline.metrics import main
+
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(main(["--heartbeat"]), 0)
+        self.assertIn('status="no_batch"', out.getvalue())
+
+
 class PushTests(unittest.TestCase):
     def test_push_without_url_is_noop(self):
         with patch("urllib.request.urlopen") as urlopen, patch.dict(os.environ, {"PUSHGATEWAY_URL": ""}):

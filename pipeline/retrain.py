@@ -163,13 +163,11 @@ def _work(store: Store, release: bool, workdir: Path, result: dict) -> None:
         return
     key = landing[0] if landing else None
     result.update(batch=_month(key) if key else None, trigger="batch" if key else "bootstrap")
-    if key and result["batch"] in read_version(store, latest)[1]["batches"]:
-        store.move(key, f"{PROCESSED}{Path(key).name}")  # a crash after the version was written
-        result.update(status="already_ingested", data_version=latest)
-        return
-
     champion_model = load_champion(client, champion) if champion is not None else None
-    if key:
+    if key and result["batch"] in read_version(store, latest)[1]["batches"]:
+        # A crash after the version was written: finish the move and train that version.
+        store.move(key, f"{PROCESSED}{Path(key).name}")
+    elif key:
         latest = ingest(store, key, latest)
         if latest is None:
             result["status"] = "rejected"
