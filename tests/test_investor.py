@@ -69,5 +69,18 @@ class LoanTests(unittest.TestCase):
             self.assertEqual(metadata["model"]["file"], "investor_credit_risk.joblib")
             np.testing.assert_allclose(scores, loaded.predict_proba(test[LOAN_INPUTS])[:, 1])
             self.assertAlmostEqual(scores.mean(), report["predicted"])
+            # What the API needs from the bundle: the accepted levels and its drift baseline.
+            self.assertEqual(
+                bundle["levels"],
+                {"country": ["Estonia", "Finland"], "customer_risk_rating": ["AA", "B", "C", "D"]},
+            )
+            baseline = bundle["monitoring"]["numeric_features"]
+            self.assertEqual(
+                set(baseline), {"issued_amount", "initial_loan_duration", "initial_interest_rate", "combined_income"}
+            )
+            self.assertTrue(all(stats["stddev"] > 0 for stats in baseline.values()))
+            self.assertAlmostEqual(
+                bundle["monitoring"]["approval_rate"], float(np.mean(scores < bundle["cost_threshold"]))
+            )
             self.assertEqual(report["stages"]["F1"]["rows"], len(test))
             self.assertEqual(len(pd.read_csv(output / "model_comparison.csv")), 12)
