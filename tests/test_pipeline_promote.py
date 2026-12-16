@@ -7,8 +7,10 @@ import base64
 import hashlib
 import io
 import json
+import tempfile
 import unittest
 import urllib.error
+from pathlib import Path
 from unittest.mock import patch
 
 import joblib
@@ -18,7 +20,8 @@ from pipeline.compare import score
 from pipeline.datasets import write_version
 from pipeline.promote import BRANCH_PREFIX, MANIFEST_PATH, build_manifest, open_pr, pr_body
 from pipeline.storage import MemoryStore
-from pipeline.verify import verify
+from pipeline.verify import main as verify_main
+from pipeline.verify import save_bundle, verify
 from tests.pipeline_fixtures import canonical_loans
 
 CHAMPION = dict(rows=100, ap=0.2, auc=0.7, precision=0.3, recall=0.25, false_negatives=40, false_positives=30, cost=230)
@@ -255,6 +258,42 @@ class VerifyTests(unittest.TestCase):
         manifest["metrics"]["challenger"]["cost"] += 1
         problems = verify(self.store, manifest)
         self.assertTrue(any("cost" in p for p in problems), problems)
+
+    def test_save_bundle_writes_the_checked_bytes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "investor" / "investor_credit_risk.joblib"
+            save_bundle(self.store, self.manifest(), path)
+            self.assertEqual(path.read_bytes(), self.bundle)
+
+    def test_save_bundle_refuses_a_hash_mismatch(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "bundle.joblib"
+            with self.assertRaisesRegex(ValueError, "0000"):
+                save_bundle(self.store, self.manifest(sha256="00" * 32), path)
+            self.assertFalse(path.exists())
+
+    def cli(self, manifest, *args, store=None):
+        with tempfile.TemporaryDirectory() as directory:
+            manifest_path = Path(directory) / "manifest.json"
+            manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+            bundle_path = Path(directory) / "out" / "investor_credit_risk.joblib"
+            with patch("pipeline.verify.R2Store", return_value=store or self.store):
+                code = verify_main(["--manifest", str(manifest_path), *args, str(bundle_path)])
+            return code, bundle_path.read_bytes() if bundle_path.exists() else None
+
+    def test_cli_save_writes_the_bundle_after_rescoring(self):
+        self.assertEqual(self.cli(self.manifest(), "--save"), (0, self.bundle))
+
+    def test_cli_save_writes_nothing_when_the_rescore_differs(self):
+        manifest = self.manifest()
+        manifest["metrics"]["challenger"]["cost"] += 1
+        self.assertEqual(self.cli(manifest, "--save"), (1, None))
+
+    def test_cli_pull_checks_the_hash_without_reading_the_dataset(self):
+        models_only = MemoryStore()
+        models_only.put_bytes(result()["model_key"], self.bundle)
+        self.assertEqual(self.cli(self.manifest(), "--pull", store=models_only), (0, self.bundle))
+        self.assertEqual(self.cli(self.manifest(sha256="00" * 32), "--pull", store=models_only), (1, None))
 
 
 if __name__ == "__main__":
