@@ -11,7 +11,7 @@ from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import FunctionTransformer
 
 from ml.baseline import SCORING
-from ml.config import MARGIN, SEED
+from ml.config import MARGIN, RECALL_FLOOR, SEED, TARGET_RECALL
 from ml.data import save_plot
 
 
@@ -79,7 +79,96 @@ def tune(pipelines, results, X_train, y_train, cv, trials, output):
     return winner, results_df
 
 
-def calibrate(model, X_train, y_train, cv):
+def select_thresholds(y_val, validation_prob, output):
+    """Choose all operating points on the last validation block."""
+    if len(np.unique(y_val)) < 2:
+        raise ValueError("Both outcomes are needed to tune the thresholds.")
+    pr, rec, cutoffs = precision_recall_curve(y_val, validation_prob)
+    f1 = 2 * pr[:-1] * rec[:-1] / np.maximum(pr[:-1] + rec[:-1], 1e-12)
+    f1_threshold = float(cutoffs[f1.argmax()])
+    if not RECALL_FLOOR < TARGET_RECALL <= 1:
+        raise ValueError("Validation recall target must exceed the floor and be at most one.")
+
+    # The last precision-recall point has no corresponding cutoff.
+    precision, recall = pr[:-1], rec[:-1]
+    selected = np.flatnonzero(recall >= TARGET_RECALL)[-1]
+    screen_threshold = float(cutoffs[selected])
+
+    eligible = np.flatnonzero(recall >= 0.55)
+    previous = eligible[np.argmax(precision[eligible])]
+    previous_threshold = float(cutoffs[previous])
+
+    f2 = 5 * precision * recall / np.maximum(4 * precision + recall, 1e-12)
+    best_f2 = int(np.argmax(f2))
+    f2_threshold = float(cutoffs[best_f2])
+    indices = [previous, selected, best_f2]
+    print(
+        pd.DataFrame(
+            {
+                "Rule": ["Previous screening", "Screening", "Maximum F2"],
+                "Cutoff": cutoffs[indices],
+                "Validation precision": precision[indices],
+                "Validation recall": recall[indices],
+                "Validation F2": f2[indices],
+            }
+        )
+    )
+    rows = []
+    for t in np.arange(0, 101) / 100:
+        pred = validation_prob >= t
+        fn = int(np.sum((y_val == 1) & ~pred))
+        fp = int(np.sum((y_val == 0) & pred))
+        tp = int(y_val.sum()) - fn
+        rows.append(
+            dict(
+                threshold=t,
+                precision=tp / (tp + fp) if tp + fp else np.nan,
+                recall=tp / (tp + fn),
+                f2=5 * tp / (5 * tp + 4 * fn + fp),
+                flagged=tp + fp,
+                caught=tp,
+                cost=5 * fn + fp,
+                missed=fn,
+                false_alarms=fp,
+            )
+        )
+    threshold_df = pd.DataFrame(rows).sort_values(["cost", "threshold"], ignore_index=True)
+    optimal_threshold = float(threshold_df["threshold"].iloc[0])
+    print(threshold_df.head())
+
+    curve = threshold_df.sort_values("threshold")
+    fig, ax = plt.subplots(figsize=(9, 4), layout="constrained")
+    ax.plot(curve.threshold, curve.precision, label="Precision", color="#167b78")
+    ax.plot(curve.threshold, curve.recall, label="Recall", color="#c45532")
+    ax.plot(curve.threshold, curve.f2, label="F2", color="#6741a0")
+    for name, cutoff, style in [
+        ("Previous", previous_threshold, ":"),
+        ("Screening", screen_threshold, "--"),
+        ("Maximum F2", f2_threshold, "-."),
+    ]:
+        ax.axvline(cutoff, color="#344054", linestyle=style, label=f"{name} {cutoff:.3f}")
+    ax.set(
+        xlim=(0, min(1, max(0.30, 1.25 * max(previous_threshold, screen_threshold, f2_threshold)))),
+        ylim=(0, 1.02),
+        xlabel="Probability cutoff",
+        ylabel="Fraction",
+        title="Validation precision, recall and F2 by cutoff",
+    )
+    ax.legend(ncol=2)
+    save_plot(output, "thresholds")
+    thresholds = dict(
+        threshold=screen_threshold,
+        previous_threshold=previous_threshold,
+        f1_threshold=f1_threshold,
+        f2_threshold=f2_threshold,
+        cost_threshold=optimal_threshold,
+        target_recall=TARGET_RECALL,
+        recall_floor=RECALL_FLOOR,
+    )
+    return thresholds, threshold_df
+
+
+def calibrate(model, X_train, y_train, cv, output):
     """Fit the sigmoid on earlier folds and choose thresholds on the final fold."""
     oof = np.full(len(y_train), np.nan)
     for past, future in cv:
@@ -90,19 +179,7 @@ def calibrate(model, X_train, y_train, cv):
     sigmoid = LogisticRegression().fit(oof[cal, None], y_train[cal])
     validation_prob = sigmoid.predict_proba(oof[val, None])[:, 1]
     y_val = y_train[val]
-    pr, rec, cutoffs = precision_recall_curve(y_val, validation_prob)
-    f1 = 2 * pr[:-1] * rec[:-1] / np.maximum(pr[:-1] + rec[:-1], 1e-12)
-    f1_threshold = float(cutoffs[f1.argmax()])
-    print("F1 cutoff", f1_threshold)
-    rows = []
-    for t in np.arange(0, 101) / 100:
-        pred = validation_prob >= t
-        fn = int(np.sum((y_val == 1) & ~pred))
-        fp = int(np.sum((y_val == 0) & pred))
-        rows.append(dict(threshold=t, cost=5 * fn + fp, missed=fn, false_alarms=fp))
-    threshold_df = pd.DataFrame(rows).sort_values(["cost", "threshold"], ignore_index=True)
-    optimal_threshold = float(threshold_df["threshold"].iloc[0])
-    print(threshold_df.head())
+    thresholds, threshold_df = select_thresholds(y_val, validation_prob, output)
     best_model = clone(model).set_params(memory=None).fit(X_train, y_train)
     calibrated_model = make_pipeline(FunctionTransformer(log_odds, kw_args={"model": best_model}), sigmoid)
-    return best_model, calibrated_model, f1_threshold, optimal_threshold, threshold_df
+    return best_model, calibrated_model, thresholds, threshold_df

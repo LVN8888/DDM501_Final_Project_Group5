@@ -96,6 +96,11 @@ def export_results(output, model, report, X_train, holdout, probabilities, table
     joblib.dump(
         dict(
             model=model,
+            previous_threshold=report["previous_threshold"],
+            f1_threshold=report["f1_threshold"],
+            f2_threshold=report["f2_threshold"],
+            target_recall=report["target_recall"],
+            recall_floor=report["recall_floor"],
             threshold=report["threshold"],
             cost_threshold=report["cost_threshold"],
             reference_ap=report["reference_ap"],

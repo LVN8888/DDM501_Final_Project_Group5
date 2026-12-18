@@ -15,6 +15,7 @@ from sklearn.metrics import (
     classification_report,
     confusion_matrix,
     f1_score,
+    fbeta_score,
     precision_score,
     recall_score,
     roc_auc_score,
@@ -32,7 +33,7 @@ def load_model(output):
     return model, {**bundle, "model": {"file": path.name}}
 
 
-def evaluate(holdout, cleaned, best_model, calibrated_model, winner, f1_threshold, optimal_threshold, output):
+def evaluate(holdout, cleaned, best_model, calibrated_model, winner, thresholds, output):
     best_name = winner["Model"]
     features = LOAN_INPUTS
     labels = LABELS
@@ -40,15 +41,26 @@ def evaluate(holdout, cleaned, best_model, calibrated_model, winner, f1_threshol
     y_test = holdout["risk"].to_numpy()
     y_prob = best_model.predict_proba(X_test)[:, 1]
     calibrated_prob = calibrated_model.predict_proba(X_test)[:, 1]
-    y_pred = (calibrated_prob >= f1_threshold).astype(int)
-    final_pred = (calibrated_prob >= optimal_threshold).astype(int)
+    rules = {
+        "Calibrated F1": ("f1_prediction", thresholds["f1_threshold"]),
+        "Previous screening": ("previous_prediction", thresholds["previous_threshold"]),
+        "Screening": ("predicted_risk", thresholds["threshold"]),
+        "Maximum F2": ("f2_prediction", thresholds["f2_threshold"]),
+        "Calibrated cost": ("cost_prediction", thresholds["cost_threshold"]),
+    }
+    predictions = {column: (calibrated_prob >= cutoff).astype(int) for column, cutoff in rules.values()}
+    y_pred = predictions["predicted_risk"]
     print(classification_report(y_test, y_pred, target_names=labels, zero_division=0))
 
-    def metrics(stage, prob, pred):
+    def metrics(stage, prob, pred, threshold):
         tn, fp, fn, tp = confusion_matrix(y_test, pred, labels=[0, 1]).ravel()
         return dict(
             stage=stage,
             rows=len(y_test),
+            threshold=threshold,
+            caught=int(tp),
+            flagged=int(tp + fp),
+            f2=fbeta_score(y_test, pred, beta=2, zero_division=0),
             accuracy=accuracy_score(y_test, pred),
             precision=precision_score(y_test, pred, zero_division=0),
             recall=recall_score(y_test, pred),
@@ -61,16 +73,20 @@ def evaluate(holdout, cleaned, best_model, calibrated_model, winner, f1_threshol
             cost=int(5 * fn + fp),
         )
 
-    evaluation = pd.DataFrame(
-        [
-            metrics("Majority", np.zeros(len(y_test)), np.zeros(len(y_test))),
-            metrics("Original 0.50", y_prob, y_prob >= 0.5),
-            metrics("Calibrated 0.50", calibrated_prob, calibrated_prob >= 0.5),
-            metrics("Calibrated F1", calibrated_prob, y_pred),
-            metrics("Calibrated cost", calibrated_prob, final_pred),
-        ]
+    zeros = np.zeros(len(y_test))
+    rows = [
+        metrics("Majority", zeros, zeros, None),
+        metrics("Original 0.50", y_prob, y_prob >= 0.5, 0.5),
+        metrics("Calibrated 0.50", calibrated_prob, calibrated_prob >= 0.5, 0.5),
+    ]
+    for stage, (column, cutoff) in rules.items():
+        rows.append(metrics(stage, calibrated_prob, predictions[column], cutoff))
+    evaluation = pd.DataFrame(rows)
+    print(
+        evaluation[
+            ["stage", "threshold", "precision", "recall", "f1", "f2", "caught", "false_positives", "flagged"]
+        ].to_string(index=False)
     )
-    print(evaluation)
     test_ap = average_precision_score(y_test, calibrated_prob)
     gap = test_ap - winner["AP"]
     print(f"Test AP minus CV AP {gap:+.4f}", "Review generalization" if gap < -0.03 else "")
@@ -95,7 +111,7 @@ def evaluate(holdout, cleaned, best_model, calibrated_model, winner, f1_threshol
     credit_assessment = (
         holdout[["excel_row", *features, "risk"]]
         .rename(columns={"risk": "actual_risk"})
-        .assign(risk_probability=calibrated_prob, predicted_risk=y_pred, cost_prediction=final_pred)
+        .assign(risk_probability=calibrated_prob, **predictions)
         .sort_values(["risk_probability", "excel_row"], ignore_index=True)
     )
     credit_assessment["decile"] = 1 + np.arange(len(credit_assessment)) * 10 // len(credit_assessment)
@@ -117,8 +133,7 @@ def evaluate(holdout, cleaned, best_model, calibrated_model, winner, f1_threshol
     print(summarize_risk("risk_category"))
     report = dict(
         selected_model=best_name,
-        threshold=f1_threshold,
-        cost_threshold=optimal_threshold,
+        **thresholds,
         reference_ap=test_ap,
         predicted=float(calibrated_prob.mean()),
         stages=evaluation.set_index("stage").rename(index={"Calibrated F1": "F1"}).to_dict("index"),
