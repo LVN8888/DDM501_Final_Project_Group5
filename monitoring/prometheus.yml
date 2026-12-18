@@ -15,3 +15,9 @@ scrape_configs:
     metrics_path: /metrics
     static_configs:
       - targets: ['127.0.0.1:8000']
+
+  # Preserve the job label assigned by the retrainer or the local snapshot publisher.
+  - job_name: pushgateway
+    honor_labels: true
+    static_configs:
+      - targets: ['127.0.0.1:9091']
