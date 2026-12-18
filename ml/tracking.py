@@ -19,6 +19,7 @@ TABLES = (
     "model_comparison",
     "evaluation",
     "validation_costs",
+    "one_class_folds",
     "feature_importance",
     "training_numeric",
     "training_categories",
@@ -120,7 +121,17 @@ def log_training(output, report, comparison, model, train, holdout, *, trials, w
                 "majority_cost": float(majority["cost"]),
                 "cost_saving": 1 - cost["cost"] / majority["cost"],
                 "cost_threshold": float(report["cost_threshold"]),
-                "f1_threshold": float(report["threshold"]),
+                "screening_threshold": float(report["threshold"]),
+                "f1_threshold": float(report["f1_threshold"]),
+                "f2_threshold": float(report["f2_threshold"]),
+                "previous_threshold": float(report["previous_threshold"]),
+                "target_recall": float(report["target_recall"]),
+                "holdout_f2": float(cost["f2"]),
+                **{
+                    f"{prefix}_{metric}": float(report["stages"][stage][metric])
+                    for prefix, stage in [("screening", "Screening"), ("max_f2", "Maximum F2")]
+                    for metric in ("precision", "recall", "f2")
+                },
                 "mean_predicted": float(report["predicted"]),
             }
         )
