@@ -11,9 +11,8 @@ from app.service import (
     InvalidFeaturesError,
     ModelNotReadyError,
     PredictionService,
-    baseline_path,
+    baseline_for,
     create_model,
-    load_baseline,
 )
 
 RULE_SET = load_rule_set()  # a bad rule file stops the app here, not at the first request
@@ -24,7 +23,8 @@ app.add_middleware(RequestMetricsMiddleware)
 
 @lru_cache
 def get_prediction_service() -> PredictionService:
-    return PredictionService(create_model(), load_baseline(baseline_path()), RULE_SET)
+    model = create_model()
+    return PredictionService(model, baseline_for(model), RULE_SET)
 
 
 @app.get("/health", tags=["System"], summary="Check API health")
@@ -68,6 +68,4 @@ def predict(
         detail = {"code": INCOMPLETE_APPLICATION, "errors": exc.errors, "rule_set_version": service.rule_set.version}
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=detail) from exc
     except ModelNotReadyError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)
-        ) from exc
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)) from exc

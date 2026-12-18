@@ -16,7 +16,7 @@ scrape_configs:
     static_configs:
       - targets: ['127.0.0.1:8000']
 
-  # Preserve the job label assigned by the retrainer or the local snapshot publisher.
+  # Metrics pushed by the retraining job; honor_labels keeps its job="investor_retrain".
   - job_name: pushgateway
     honor_labels: true
     static_configs:

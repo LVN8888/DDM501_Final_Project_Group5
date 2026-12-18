@@ -30,4 +30,4 @@ For rating G, CatBoost's mean PD was 24.52% against an observed default rate of 
 
 ### Reproduction
 
-Run `python -m ml.run` with the Investor workbook. The pipeline writes the paired holdout table to `reports/investor_results/catboost_vs_logistic.csv`, validation scores to `reports/investor_results/model_comparison.csv`, the ROC and precision–recall chart to `reports/investor_results/figures/catboost_vs_logistic.png`, and the selected model bundle to `reports/investor_results/investor_credit_risk.joblib`.
+Run `python -m ml.investor.run` with the Investor workbook. The pipeline writes the paired holdout table to `reports/investor_results/catboost_vs_logistic.csv`, validation scores to `reports/investor_results/model_comparison.csv`, the ROC and precision–recall chart to `reports/investor_results/figures/catboost_vs_logistic.png`, and the selected model bundle to `reports/investor_results/investor_credit_risk.joblib`.

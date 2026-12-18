@@ -1,4 +1,4 @@
-"""Run all 12 steps of eda/Credit_Risk_Assessment.ipynb with python -m ml.run."""
+"""Run all 12 steps of eda/Credit_Risk_Assessment.ipynb with python -m ml.investor.run."""
 
 import argparse
 from pathlib import Path

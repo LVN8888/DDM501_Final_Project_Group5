@@ -14,12 +14,12 @@ from dataclasses import replace
 
 import numpy as np
 import pandas as pd
+from ml.features import build_pipeline
+from ml.metrics import best_threshold, business_cost, oof_predict_proba
 
 from app.rules import NEGATIVE_BALANCE_LONG_TERM, decide, evaluate_rules, load_rule_set
 from ml.config import TARGET, Settings
 from ml.data import add_sensitive_attributes, encode_target, load_german_credit, split
-from ml.features import build_pipeline
-from ml.metrics import best_threshold, business_cost, oof_predict_proba
 
 SEEDS = (42, 7, 1, 2024)
 RULE_ORDER = (

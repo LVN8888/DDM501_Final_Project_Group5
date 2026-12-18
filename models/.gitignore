@@ -1,4 +1,5 @@
-# Model files live in R2, never in git. Only the manifest (which version to use) is committed.
+# Model files live in R2, never in git. Only the manifest (which version to serve) is committed.
 *
 !.gitignore
-!manifest.json
+!investor/
+!investor/manifest.json

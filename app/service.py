@@ -1,7 +1,9 @@
 """Model adapters behind the API.
 
 MOCK_MODEL=true   MockModel: a fixed answer; needs no ML packages and no model files.
-MOCK_MODEL=false  TrainedModel: the pipeline that ``ml.train`` saved in MODEL_DIR (default ``models``).
+MOCK_MODEL=false  TrainedModel: the investor champion in MODEL_DIR (default ``models/investor``):
+                  ``manifest.json`` (committed, names the version) and ``investor_credit_risk.joblib``
+                  (the bundle ``ml.export`` wrote, pulled from R2 by CI and the deploy).
                   If it cannot be loaded, the cause is logged and UnconfiguredModel reports
                   ``ready: false`` (predictions answer 503), so a deployment health check fails.
 """
@@ -10,20 +12,28 @@ import json
 import logging
 import os
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from math import isfinite
 from pathlib import Path
 from typing import Any, Protocol
 
-from app.prediction_metrics import MonitoringBaseline, PredictionMetrics
-from app.rules import RuleSet, check_application, decide, evaluate_rules, load_rule_set
+from app.prediction_metrics import FeatureBaseline, MonitoringBaseline, PredictionMetrics
+from app.rules import RuleSet, decide, evaluate_rules, load_rule_set
 from app.schemas import ModelInfo, PredictionRequest, PredictionResponse
 
 logger = logging.getLogger(__name__)
 
-MODEL_FILE = "model.joblib"
-METADATA_FILE = "metadata.json"
-BASELINE_FILE = "monitoring_baseline.json"
+MANIFEST_FILE = "manifest.json"
+BUNDLE_FILE = "investor_credit_risk.joblib"
+DEFAULT_MODEL_DIR = Path("models/investor")
 MOCK_BASELINE = Path("monitoring/mock_baseline.json")
+DATE = "loan_issued_at"
+CATEGORICAL = ("country", "customer_risk_rating")
+MAX_DURATION_MONTHS = 180
+# Bounds that keep the model's derived features (amount / income, issue month) finite and sensible.
+ISSUE_YEARS = (1990, 2100)
+MAX_AMOUNT = 1_000_000
+MIN_INCOME = 1
 
 
 class ModelNotReadyError(Exception):
@@ -79,50 +89,128 @@ class MockModel:
         return ModelScore(probability=0.25, model_version="mock")
 
 
+def _number(value: Any) -> float | None:
+    """A finite int or float (not a bool), else None."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    try:
+        return float(value) if isfinite(value) else None
+    except OverflowError:
+        return None
+
+
+def _date(value: Any) -> datetime | None:
+    """An ISO date or datetime string as a naive UTC datetime, else None."""
+    if not isinstance(value, str) or not value.strip():
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.strip())
+        parsed = parsed.astimezone(UTC).replace(tzinfo=None) if parsed.tzinfo else parsed
+    except (ValueError, OverflowError):  # OverflowError: year 1 or 9999 shifted out of range by its offset
+        return None
+    return parsed if ISSUE_YEARS[0] <= parsed.year <= ISSUE_YEARS[1] else None
+
+
 class TrainedModel:
-    """The scikit-learn pipeline and metadata written by ``ml.train``."""
+    """The investor champion: the bundle written by ``ml.export`` and the version from its manifest."""
 
     def __init__(self, model_dir: Path) -> None:
         # Imported here, so the mock mode runs without the ML packages.
         import joblib
 
-        from ml.data import CATEGORIES
-
-        self.metadata = json.loads((model_dir / METADATA_FILE).read_text(encoding="utf-8"))
-        self.version: str = self.metadata["model_version"]
-        self.threshold: float = self.metadata["decision"]["threshold"]
-        self.input_columns: list[str] = self.metadata["features"]["input_columns"]
-        self.levels = self.metadata["features"].get(
-            "categories", {col: CATEGORIES[col] for col in self.input_columns if col in CATEGORIES}
-        )
-        self.pipeline = joblib.load(model_dir / MODEL_FILE)
+        self.manifest = json.loads((model_dir / MANIFEST_FILE).read_text(encoding="utf-8"))
+        bundle = joblib.load(model_dir / BUNDLE_FILE)
+        self.version: str = self.manifest["model_version"]
+        self.name: str = bundle.get("name", "investor-credit-risk")
+        self.threshold: float = float(bundle["cost_threshold"])
+        self.input_columns: list[str] = list(bundle["features"])
+        self.levels: dict[str, list[str]] = bundle.get("levels") or {}
+        self.monitoring: dict | None = bundle.get("monitoring")
+        self.pipeline = bundle["model"]
+        unknown = set(self.input_columns) - {
+            DATE,
+            "issued_amount",
+            "initial_loan_duration",
+            "initial_interest_rate",
+            "combined_income",
+            *CATEGORICAL,
+        }
+        if unknown:
+            raise ValueError(f"the bundle needs inputs this API does not know: {sorted(unknown)}")
+        if not self.levels or not self.monitoring:
+            logger.warning(
+                "Bundle %s has no levels or monitoring baseline: any category is accepted, "
+                "and feature drift is not reported",
+                self.version,
+            )
 
     def get_info(self) -> ModelInfo:
-        return ModelInfo(ready=True, name=self.metadata["model"]["type"], version=self.version)
+        return ModelInfo(ready=True, name=self.name, version=self.version)
 
     def validate(self, features: dict[str, Any]) -> dict[str, Any]:
-        """The model's input columns, checked. Extra fields are ignored. Unknown levels are refused:
-        the encoders would otherwise treat them as missing and still return a probability."""
-        errors = []
-        for col in self.input_columns:
-            value = features.get(col)
-            if value is None:
+        """The model's inputs, checked and typed; extra fields are ignored. Every problem is listed."""
+        errors, row = [], {}
+
+        def check(col: str, ok: bool, message: str, value: Any) -> None:
+            if col not in features:
                 errors.append(f"{col}: required")
-            elif col in self.levels:
-                if col == "job" and type(value) is int:
-                    value = str(value)
-                if value not in self.levels[col]:
-                    errors.append(f"{col}: {value!r} is not one of {self.levels[col]}")
-            elif isinstance(value, bool) or not isinstance(value, (int, float)) or not isfinite(value) or value <= 0:
-                errors.append(f"{col}: must be a positive number, got {value!r}")
+            elif not ok:
+                errors.append(f"{col}: {message}, got {features[col]!r}")
+            else:
+                row[col] = value
+
+        date = _date(features.get(DATE))
+        check(
+            DATE,
+            date is not None,
+            f"must be an ISO date such as 2025-06-01, years {ISSUE_YEARS[0]} to {ISSUE_YEARS[1]}",
+            date,
+        )
+        amount = _number(features.get("issued_amount"))
+        check(
+            "issued_amount",
+            amount is not None and 0 < amount <= MAX_AMOUNT,
+            f"must be a positive number up to {MAX_AMOUNT}",
+            amount,
+        )
+        months = _number(features.get("initial_loan_duration"))
+        check(
+            "initial_loan_duration",
+            months is not None and months.is_integer() and 1 <= months <= MAX_DURATION_MONTHS,
+            f"must be a whole number of months from 1 to {MAX_DURATION_MONTHS}",
+            months,
+        )
+        rate = _number(features.get("initial_interest_rate"))
+        check("initial_interest_rate", rate is not None and 0 < rate < 1, "must be a fraction between 0 and 1", rate)
+        income = features.get("combined_income")
+        if income is None:  # absent or null: the model imputes it
+            row["combined_income"] = float("nan")
+        else:
+            income = _number(income)
+            check(
+                "combined_income",
+                income is not None and income >= MIN_INCOME,
+                f"must be a number of at least {MIN_INCOME} or null",
+                income,
+            )
+        for col in CATEGORICAL:
+            value = features.get(col)
+            text = value.strip() if isinstance(value, str) else ""
+            levels = self.levels.get(col)
+            if levels:
+                level = next((known for known in levels if known.upper() == text.upper()), None) if text else None
+                check(col, level is not None, f"must be one of {levels}", level)
+            else:
+                check(col, bool(text), "must be a non-empty string", text)
         if errors:
             raise InvalidFeaturesError(errors)
-        return {col: features[col] for col in self.input_columns}
+        return row
 
     def predict(self, features: dict[str, Any]) -> ModelScore:
         import pandas as pd
 
         row = pd.DataFrame([self.validate(features)], columns=self.input_columns)
+        row[DATE] = pd.to_datetime(row[DATE])
         probability = float(self.pipeline.predict_proba(row)[0, 1])
         return ModelScore(probability=probability, model_version=self.version)
 
@@ -132,7 +220,8 @@ def mock_enabled() -> bool:
 
 
 def model_dir() -> Path:
-    return Path(os.getenv("MODEL_DIR", "models"))
+    configured = os.getenv("MODEL_DIR", "").strip()
+    return Path(configured) if configured else DEFAULT_MODEL_DIR
 
 
 def create_model() -> ModelAdapter:
@@ -149,17 +238,23 @@ def create_model() -> ModelAdapter:
     return model
 
 
-def baseline_path() -> Path | None:
-    """MONITORING_BASELINE_PATH if set, else the baseline that belongs to the selected model."""
+def baseline_for(model: ModelAdapter) -> MonitoringBaseline | None:
+    """MONITORING_BASELINE_PATH if set; else the mock baseline in mock mode, or the trained bundle's own."""
     configured = os.getenv("MONITORING_BASELINE_PATH", "").strip()
     if configured:
-        return Path(configured)
-    default = MOCK_BASELINE if mock_enabled() else model_dir() / BASELINE_FILE
-    return default if default.exists() else None
-
-
-def load_baseline(path: Path | None) -> MonitoringBaseline | None:
-    return MonitoringBaseline.model_validate_json(path.read_bytes()) if path else None
+        return MonitoringBaseline.model_validate_json(Path(configured).read_bytes())
+    if isinstance(model, MockModel):
+        return MonitoringBaseline.model_validate_json(MOCK_BASELINE.read_bytes()) if MOCK_BASELINE.exists() else None
+    if isinstance(model, TrainedModel) and model.monitoring:
+        return MonitoringBaseline(
+            model_version=model.version,
+            decision_threshold=model.threshold,
+            approval_rate=model.monitoring["approval_rate"],
+            numeric_features={
+                name: FeatureBaseline(**stats) for name, stats in model.monitoring["numeric_features"].items()
+            },
+        )
+    return None
 
 
 class PredictionService:
@@ -181,7 +276,7 @@ class PredictionService:
         self._check(features)
         score = self._model.predict(features)
         outcome = evaluate_rules(features, self.rule_set)
-        policy = decide(score.probability, self._model.threshold, outcome.hits, features.get("age"), self.rule_set)
+        policy = decide(score.probability, self._model.threshold, outcome.hits)
         prediction = PredictionResponse(
             probability=score.probability,
             model_version=score.model_version,
@@ -194,14 +289,7 @@ class PredictionService:
         return prediction
 
     def _check(self, features: dict[str, Any]) -> None:
-        """R0: the model's own input checks, then the rule set's, as one list without repeats."""
-        errors = []
+        """The model's own input checks (none in mock mode)."""
         validate = getattr(self._model, "validate", None)
         if validate is not None:
-            try:
-                validate(features)
-            except InvalidFeaturesError as exc:
-                errors = list(exc.errors)
-        errors += [error for error in check_application(features, self.rule_set) if error not in errors]
-        if errors:
-            raise InvalidFeaturesError(errors)
+            validate(features)

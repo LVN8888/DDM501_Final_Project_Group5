@@ -1,6 +1,7 @@
-"""Streamlit interface for the credit risk API."""
+"""Streamlit interface for the credit risk API (investor loans, rule set RB-2.0)."""
 
 import os
+from datetime import date
 from typing import Any
 
 import altair as alt
@@ -8,160 +9,80 @@ import requests
 import streamlit as st
 from pydantic import ValidationError
 
-from app.schemas import OPENML_FEATURES_EXAMPLE, TRAINED_MODEL_FEATURES_EXAMPLE, ModelInfo, PredictionResponse
+from app.schemas import TRAINED_MODEL_FEATURES_EXAMPLE, ModelInfo, PredictionResponse
 
 DEFAULT_API_URL = os.environ.get("CREDIT_API_URL", "http://127.0.0.1:8000").strip().rstrip("/")
 
-# Keys match the API values. Labels are specific to the Vietnamese interface.
-OPTIONS = {
-    "purpose": {
-        "others": "Lý do khác",
-        "car (new)": "Mua ô tô mới",
-        "car (used)": "Mua ô tô cũ",
-        "furniture/equipment": "Nội thất hoặc thiết bị",
-        "radio/television": "Radio hoặc TV",
-        "domestic appliances": "Thiết bị gia dụng",
-        "repairs": "Sửa chữa",
-        "education": "Giáo dục",
-        "vacation": "Du lịch",
-        "retraining": "Đào tạo lại",
-        "business": "Kinh doanh",
-    },
-    "housing": {"for free": "Ở miễn phí", "rent": "Thuê nhà", "own": "Sở hữu nhà"},
-    "employment": {
-        "unemployed": "Chưa có việc làm",
-        "<1": "Dưới 1 năm",
-        "1<=X<4": "Từ 1 đến dưới 4 năm",
-        "4<=X<7": "Từ 4 đến dưới 7 năm",
-        ">=7": "Từ 7 năm trở lên",
-    },
-    "checking_status": {
-        "no account": "Không có tài khoản",
-        "< 0 DM": "Dưới 0 DM",
-        "0-200 DM": "Từ 0 đến dưới 200 DM",
-        ">= 200 DM / salary": "Từ 200 DM hoặc có lương chuyển khoản",
-    },
-    "savings_status": {
-        "unknown / none": "Không có hoặc chưa rõ",
-        "< 100 DM": "Dưới 100 DM",
-        "100-500 DM": "Từ 100 đến dưới 500 DM",
-        "500-1000 DM": "Từ 500 đến dưới 1.000 DM",
-        ">= 1000 DM": "Từ 1.000 DM trở lên",
-    },
-    "credit_history": {
-        "delay in the past": "Từng trả chậm",
-        "critical account": "Tài khoản tín dụng có vấn đề",
-        "no credits / all paid back": "Chưa vay hoặc đã trả hết",
-        "existing paid back so far": "Khoản vay hiện tại trả đúng hạn",
-        "all paid back at this bank": "Đã trả hết các khoản vay tại ngân hàng này",
-    },
-    "other_parties": {"none": "Không có", "co applicant": "Đồng vay", "guarantor": "Bảo lãnh"},
-    "property_magnitude": {
-        "unknown / none": "Không có hoặc chưa rõ",
-        "car or other": "Ô tô hoặc tài sản khác",
-        "building society / life insurance": "Tiết kiệm nhà ở hoặc bảo hiểm nhân thọ",
-        "real estate": "Bất động sản",
-    },
-    "other_payment_plans": {"bank": "Ngân hàng", "stores": "Cửa hàng", "none": "Không có"},
+EXAMPLE = TRAINED_MODEL_FEATURES_EXAMPLE
+
+# Values the investor model was trained on; labels are specific to the Vietnamese interface.
+COUNTRIES = {
+    "Finland": "Phần Lan",
+    "Estonia": "Estonia",
+    "Netherlands": "Hà Lan",
+    "Latvia": "Latvia",
+    "Denmark": "Đan Mạch",
+    "Lithuania": "Litva",
+    "Spain": "Tây Ban Nha",
+}
+RATINGS = ["AA", "A", "B", "C", "D", "E", "F", "G", "HR"]
+DECISIONS = {
+    "approve": ("Phê duyệt", "success"),
+    "refer": ("Chuyển chuyên viên thẩm định", "warning"),
+    "reject": ("Từ chối", "error"),
+}
+REASONS = {
+    "HIGH_LOAN_AMOUNT": "Số tiền vay vượt 10.000 EUR",
+    "LONG_TERM_LOAN": "Thời hạn vay trên 120 tháng",
+    "HIGH_RISK_RATING": "Hạng rủi ro F, G hoặc HR",
+    "INCOME_UNKNOWN": "Chưa rõ thu nhập",
 }
 
 
-def notebook_fields() -> dict[str, str]:
-    accounts = {"unknown": "Chưa rõ", "little": "Ít", "moderate": "Trung bình", "rich": "Nhiều"}
-    purposes = {
-        "radio/TV": "Radio hoặc TV",
-        "car": "Mua ô tô",
-        "vacation/others": "Du lịch hoặc mục đích khác",
-        **{key: OPTIONS["purpose"][key] for key in (
-            "business", "domestic appliances", "education", "furniture/equipment", "repairs"
-        )},
-    }
-
-    def choose(key, label, labels):
-        values = list(labels)
-        return st.selectbox(
-            label, values, index=values.index(TRAINED_MODEL_FEATURES_EXAMPLE[key]),
-            format_func=labels.__getitem__, key=f"notebook_{key}",
+def loan_fields() -> dict[str, Any]:
+    """The seven inputs of the investor model, in the API's units (EUR, months, fraction)."""
+    features: dict[str, Any] = {}
+    st.markdown("**Khoản vay**")
+    date_col, amount_col = st.columns(2)
+    with date_col:
+        features["loan_issued_at"] = st.date_input("Ngày giải ngân", value=date.today()).isoformat()
+    with amount_col:
+        features["issued_amount"] = st.number_input(
+            "Số tiền vay (EUR)", min_value=1.0, max_value=1_000_000.0, value=float(EXAMPLE["issued_amount"]), step=100.0
         )
-
-    fields = {"purpose": choose("purpose", "Mục đích vay", purposes)}
-    left, right = st.columns(2)
-    with left:
-        fields["job"] = choose("job", "Nhóm nghề nghiệp", {
-            "0": "Không có việc làm hoặc lao động phổ thông không cư trú",
-            "1": "Lao động phổ thông có cư trú",
-            "2": "Lao động có kỹ năng",
-            "3": "Chuyên gia hoặc quản lý",
-        })
-        fields["checking_account"] = choose("checking_account", "Tài khoản thanh toán", accounts)
-    with right:
-        fields["housing"] = choose("housing", "Tình trạng nhà ở", {
-            "own": "Sở hữu nhà", "rent": "Thuê nhà", "free": "Ở miễn phí",
-        })
-        fields["saving_accounts"] = choose(
-            "saving_accounts", "Tài khoản tiết kiệm", {**accounts, "quite rich": "Khá nhiều"}
+    duration_col, rate_col = st.columns(2)
+    with duration_col:
+        features["initial_loan_duration"] = st.number_input(
+            "Thời hạn vay (tháng)", min_value=1, max_value=180, value=EXAMPLE["initial_loan_duration"], step=1
         )
-    return fields
-
-
-def openml_fields() -> dict[str, Any]:
-    features = {}
-    purpose_col, installment_col = st.columns(2)
-    with purpose_col:
-        features["purpose"] = select_feature("purpose", "Mục đích vay")
-    with installment_col:
-        features["installment_commitment"] = st.selectbox(
-            "Nhóm tỷ lệ trả góp",
-            options=[1, 2, 3, 4],
-            index=1,
-            format_func=lambda value: f"Nhóm {value}",
-            key="installment_commitment",
-            help="Mã nhóm tỷ lệ trả góp trong bộ dữ liệu German Credit.",
+    with rate_col:
+        rate = st.number_input(
+            "Lãi suất (%/năm)",
+            min_value=0.1,
+            max_value=99.9,
+            value=EXAMPLE["initial_interest_rate"] * 100,
+            step=0.5,
         )
+        features["initial_interest_rate"] = round(rate / 100, 6)
 
-    st.divider()
-    st.markdown("**Người vay**")
-    age_col, employment_col = st.columns(2)
-    with age_col:
-        features["age"] = number_feature("age", "Tuổi")
-    with employment_col:
-        features["employment"] = select_feature("employment", "Thời gian làm việc")
-    housing_col, property_col = st.columns(2)
-    with housing_col:
-        features["housing"] = select_feature("housing", "Tình trạng nhà ở")
-    with property_col:
-        features["property_magnitude"] = select_feature("property_magnitude", "Tài sản sở hữu")
-
-    st.divider()
-    st.markdown("**Tài chính và tín dụng**")
-    checking_col, savings_col = st.columns(2)
-    with checking_col:
-        features["checking_status"] = select_feature("checking_status", "Tài khoản thanh toán")
-    with savings_col:
-        features["savings_status"] = select_feature("savings_status", "Tài khoản tiết kiệm")
-    history_col, payment_col = st.columns(2)
-    with history_col:
-        features["credit_history"] = select_feature("credit_history", "Lịch sử tín dụng")
-    with payment_col:
-        features["other_payment_plans"] = select_feature("other_payment_plans", "Kế hoạch thanh toán khác")
-    features["other_parties"] = select_feature("other_parties", "Bên đồng vay hoặc bảo lãnh")
-    return features
-
-
-def select_feature(key: str, label: str) -> str:
-    labels = OPTIONS[key]
-    values = list(labels)
-    return st.selectbox(
-        label,
-        values,
-        index=values.index(OPENML_FEATURES_EXAMPLE[key]),
-        format_func=labels.__getitem__,
-        key=key,
+    st.markdown("**Khách hàng**")
+    country_col, rating_col = st.columns(2)
+    with country_col:
+        features["country"] = st.selectbox("Quốc gia", list(COUNTRIES), format_func=COUNTRIES.get)
+    with rating_col:
+        features["customer_risk_rating"] = st.selectbox(
+            "Hạng rủi ro khách hàng", RATINGS, index=RATINGS.index(EXAMPLE["customer_risk_rating"])
+        )
+    income_unknown = st.checkbox("Chưa rõ thu nhập", help="Mô hình tự ước lượng; hồ sơ sẽ được chuyển thẩm định.")
+    income = st.number_input(
+        "Tổng thu nhập hằng tháng (EUR)",
+        min_value=1.0,
+        value=float(EXAMPLE["combined_income"]),
+        step=100.0,
+        disabled=income_unknown,
     )
-
-
-def number_feature(key: str, label: str, step: int = 1) -> int:
-    return st.number_input(label, min_value=1, value=OPENML_FEATURES_EXAMPLE[key], step=step, key=key)
+    features["combined_income"] = None if income_unknown else income
+    return features
 
 
 def show_api_status(api_url: str) -> str | None:
@@ -289,7 +210,7 @@ def main() -> None:
             .strip()
             .rstrip("/")
         )
-    model_name = show_api_status(api_url)
+    show_api_status(api_url)
 
     st.markdown(":material/account_balance: **CREDIT RISK**  ·  Hệ thống thẩm định tín dụng", anchors=False)
     st.divider()
@@ -303,31 +224,8 @@ def main() -> None:
         st.subheader("Thông tin hồ sơ")
         st.caption("Điền đầy đủ các thông tin bên dưới.")
         st.divider()
-        currency = st.radio("Đơn vị khoản vay", ["DM", "VND"], horizontal=True)
         with st.form("applicant", border=False):
-            features = {}
-
-            st.markdown("**Khoản vay**")
-            amount_col, duration_col = st.columns(2)
-            with amount_col:
-                if currency == "VND":
-                    amount_vnd = st.number_input("Số tiền vay (VND)", min_value=1, value=50_000_000, step=1_000_000)
-                    vnd_per_dm = st.number_input(
-                        "Tỷ lệ quy đổi (VND / DM)",
-                        min_value=0,
-                        value=0,
-                        step=100,
-                        help="Nhập số VND tương ứng với 1 DM để quy đổi đầu vào cho mô hình.",
-                    )
-                    st.caption("DM là đơn vị gốc của bộ dữ liệu German Credit. Nhập tỷ lệ quy đổi để đánh giá.")
-                else:
-                    features["credit_amount"] = number_feature("credit_amount", "Số tiền vay (DM)", step=100)
-            with duration_col:
-                features["duration"] = number_feature("duration", "Thời hạn vay (tháng)")
-            if model_name == "random_forest":
-                features.update(openml_fields())
-            else:
-                features.update(notebook_fields())
+            features = loan_fields()
 
             st.space("small")
             submitted = st.form_submit_button(
@@ -342,14 +240,7 @@ def main() -> None:
         st.caption("Xác suất vỡ nợ ước tính từ mô hình")
         st.divider()
         if submitted:
-            if currency == "VND" and vnd_per_dm <= 0:
-                st.session_state.pop("prediction", None)
-                st.error("Nhập tỷ lệ quy đổi VND / DM lớn hơn 0.")
-            else:
-                if currency == "VND":
-                    features["credit_amount"] = max(1, round(amount_vnd / vnd_per_dm))
-                    st.caption(f"Số tiền gửi đến mô hình: {features['credit_amount']:,} DM")
-                predict(features, api_url)
+            predict(features, api_url)
 
         prediction = st.session_state.get("prediction")
         if prediction is None:
@@ -369,6 +260,11 @@ def main() -> None:
         st.markdown("**Xác suất vỡ nợ**")
         if result.model_version != "mock":
             st.caption(f"Phiên bản mô hình · {result.model_version}")
+        label, kind = DECISIONS[result.decision]
+        getattr(st, kind)(f"Quyết định: {label}")
+        for code in result.reason_codes:
+            st.markdown(f"- {REASONS.get(code, code)}")
+        st.caption(f"Bộ quy tắc {result.rule_set_version}")
 
         st.divider()
         with st.expander("Dữ liệu gửi và phản hồi API"):

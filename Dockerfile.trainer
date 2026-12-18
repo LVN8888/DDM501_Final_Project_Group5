@@ -1,0 +1,26 @@
+# One-off retraining job (python -m pipeline.retrain), started by .github/workflows/retrain.yml with
+#   docker compose --profile jobs run --rm trainer
+# It reads data versions from R2, logs to the local MLflow server and pushes metrics to the Pushgateway.
+FROM python:3.12-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    MPLBACKEND=Agg \
+    MPLCONFIGDIR=/tmp/matplotlib \
+    HOME=/tmp
+
+WORKDIR /srv/trainer
+
+COPY requirements-ml.txt ./
+RUN python -m pip install --no-cache-dir -r requirements-ml.txt
+
+COPY ml/ ml/
+COPY pipeline/ pipeline/
+
+# The commit the image was built from (remote-deploy.sh passes the release name); recorded in
+# MLflow and in the model version name. The image has no .git directory.
+ARG TRAIN_COMMIT=unknown
+ENV TRAIN_COMMIT=${TRAIN_COMMIT}
+
+USER 10001:10001
+CMD ["nice", "-n", "10", "python", "-m", "pipeline.retrain", "--result", "/out/result.json"]

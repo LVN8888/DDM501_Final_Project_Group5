@@ -33,12 +33,17 @@ jobs:
       ui: ${{ steps.areas.outputs.ui }}
       eda: ${{ steps.areas.outputs.eda }}
       pipeline: ${{ steps.areas.outputs.pipeline }}
+      pipeline_tests: ${{ steps.areas.outputs.pipeline_tests }}
+      investor_model: ${{ steps.areas.outputs.investor_model }}
       deploy: ${{ steps.areas.outputs.deploy }}
+      deploy_pipeline: ${{ steps.areas.outputs.deploy_pipeline }}
     steps:
       - uses: actions/checkout@v6.0.2
         with:
           persist-credentials: false
           fetch-depth: 0
+      - name: Check the change filter itself
+        run: bash tests/test_changed_areas.sh
       - name: Map the changed files to jobs
         id: areas
         env:
@@ -141,12 +146,12 @@ jobs:
       - uses: actions/checkout@v6.0.2
         with:
           persist-credentials: false
-      - name: Get the evaluated model
+      - name: Get the verified model
         if: needs.model.outputs.present == 'true'
         uses: actions/download-artifact@v4.3.0
         with:
           name: evaluated-model
-          path: models
+          path: models/investor
       - name: Build image
         run: |
           docker build --tag credit-api:ci \
@@ -160,29 +165,26 @@ jobs:
           curl --fail --silent --show-error --retry 10 --retry-all-errors --retry-delay 1 \
             --max-time 5 http://127.0.0.1:8000/health | jq -e '.status == "ok"'
           curl --fail --silent --show-error --max-time 5 \
-            --header 'Content-Type: application/json' --data '{"features":{"duration":12}}' \
+            --header 'Content-Type: application/json' --data '{"features":{"initial_loan_duration":12}}' \
             http://127.0.0.1:8000/predict | jq -e '.model_version == "mock" and .probability == 0.25'
       - name: Smoke-test the trained model
         if: needs.model.outputs.present == 'true'
         run: |
-          version="$(jq -r '.model_version' models/manifest.json)"
+          version="$(jq -r '.model_version' models/investor/manifest.json)"
           docker run --detach --name credit-api-model --publish 127.0.0.1:8001:8000 \
             --env MOCK_MODEL=false credit-api:ci
           trap 'docker logs credit-api-model; docker rm -f credit-api-model >/dev/null' EXIT
           curl --fail --silent --show-error --retry 10 --retry-all-errors --retry-delay 1 \
             --max-time 5 http://127.0.0.1:8001/model/info \
             | jq -e --arg v "$version" '.ready and .version == $v'
-          applicant='{"features": {"checking_status": ">= 200 DM / salary", "duration": 12,
-            "credit_history": "all paid back at this bank", "purpose": "business",
-            "job": "2", "saving_accounts": "little", "checking_account": "unknown",
-            "credit_amount": 1500, "savings_status": "500-1000 DM", "employment": ">=7",
-            "installment_commitment": 2, "other_parties": "none", "property_magnitude": "real estate",
-            "age": 45, "other_payment_plans": "none", "housing": "own"}}'
+          loan='{"features": {"loan_issued_at": "2025-05-14", "issued_amount": 3000,
+            "initial_loan_duration": 36, "initial_interest_rate": 0.18, "combined_income": 2200,
+            "country": "Finland", "customer_risk_rating": "B"}}'
           curl --fail --silent --show-error --max-time 5 --header 'Content-Type: application/json' \
-            --data "$applicant" http://127.0.0.1:8001/predict \
+            --data "$loan" http://127.0.0.1:8001/predict \
             | jq -e --arg v "$version" '.model_version == $v and .probability > 0 and .probability < 1'
           status="$(curl --silent --output /dev/null --write-out '%{http_code}' --max-time 5 \
-            --header 'Content-Type: application/json' --data '{"features": {"checking_status": "<0"}}' \
+            --header 'Content-Type: application/json' --data '{"features": {"country": "Finland"}}' \
             http://127.0.0.1:8001/predict)"
           test "$status" = 422
       - name: Save tested image
@@ -228,18 +230,16 @@ jobs:
             --max-time 5 http://127.0.0.1:8501/ui/_stcore/health
           curl --fail --silent --show-error --max-time 5 --output /dev/null http://127.0.0.1:8501/ui/
 
-  # Starts Postgres, MLflow and Airflow from deploy/docker-compose.yml exactly as on the server
-  # (host network, throwaway secrets), runs the infra_check DAG through the real scheduler and
-  # validates the Caddyfile with the new hosts.
+  # The server's compose file with throwaway secrets (every service and the jobs profile), the
+  # Caddyfile with these hosts, and the trainer image the retrain workflow runs on the server.
   pipeline:
-    name: Training pipeline stack (Airflow, MLflow, Postgres)
+    name: Trainer image and server configuration
     needs: [lint, changes]
     if: needs.changes.outputs.pipeline == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 20
     env:
       COMPOSE: docker compose --project-name ci --file deploy/docker-compose.yml --env-file ${{ github.workspace }}/../ci.env
-      PIPELINE: postgres mlflow airflow-init airflow-api-server airflow-scheduler airflow-dag-processor airflow-triggerer
     steps:
       - uses: actions/checkout@v6.0.2
         with:
@@ -251,71 +251,111 @@ jobs:
             echo "GRAFANA_ADMIN_PASSWORD=$(openssl rand -hex 16)"
             echo "API_HOST=api.ci.localhost"
             echo "GRAFANA_HOST=grafana.ci.localhost"
-            echo "AIRFLOW_HOST=airflow.ci.localhost"
             echo "MLFLOW_HOST=mlflow.ci.localhost"
             echo "POSTGRES_PASSWORD=$(openssl rand -hex 24)"
-            echo "AIRFLOW_ADMIN_PASSWORD=$(openssl rand -hex 16)"
-            echo "AIRFLOW_FERNET_KEY=$(openssl rand -base64 32 | tr '+/' '-_')"
-            echo "AIRFLOW_API_SECRET_KEY=$(openssl rand -hex 32)"
-            echo "AIRFLOW_JWT_SECRET=$(openssl rand -hex 32)"
             echo "MLFLOW_BASIC_AUTH_USER=mlflow"
             echo "MLFLOW_BASIC_AUTH_HASH='$hash'"
           } > "$GITHUB_WORKSPACE/../ci.env"
+      - name: The compose file resolves, and the trainer exists only in the jobs profile
+        run: |
+          $COMPOSE config --quiet
+          if $COMPOSE config --services | grep -qx trainer; then
+            echo "::error::trainer must only start through the jobs profile"; exit 1
+          fi
+          $COMPOSE --profile jobs config --services | grep -qx trainer
+          $COMPOSE config --services | grep -qx pushgateway
+      - name: The server deploy script (stubbed docker and curl)
+        run: bash tests/test_remote_deploy.sh
       - name: Validate the Caddyfile with these hosts
         run: |
           set -a; . "$GITHUB_WORKSPACE/../ci.env"; set +a
-          docker run --rm -e API_HOST -e GRAFANA_HOST -e AIRFLOW_HOST -e MLFLOW_HOST \
+          docker run --rm -e API_HOST -e GRAFANA_HOST -e MLFLOW_HOST \
             -e MLFLOW_BASIC_AUTH_USER -e MLFLOW_BASIC_AUTH_HASH \
             -v "$PWD/deploy/Caddyfile:/etc/caddy/Caddyfile:ro" caddy:2.11.9 \
             caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
-      - name: Build and start the pipeline services
+      - name: Build the trainer image
+        run: docker build --file Dockerfile.trainer --build-arg TRAIN_COMMIT="$GITHUB_SHA" --tag credit-trainer:ci .
+      - name: Without R2 it reports a failed run in result.json and exits 2
         run: |
-          # shellcheck disable=SC2086  # word splitting of the service list is intended
-          $COMPOSE up --detach --build $PIPELINE
-      - name: Wait for MLflow and the Airflow API server
+          install -d -m 0777 out
+          set +e
+          docker run --rm --network none -e MLFLOW_TRACKING_URI=http://127.0.0.1:5000 \
+            -v "$PWD/out:/out" credit-trainer:ci
+          code=$?
+          set -e
+          test "$code" = 2
+          jq -e --arg sha "$GITHUB_SHA" '.status == "failed" and .train_commit == $sha' out/result.json
+
+  # The retraining pipeline on synthetic data: R2 is faked, MLflow is a local file store.
+  pipeline-test:
+    name: Retraining pipeline tests
+    needs: [lint, changes]
+    if: needs.changes.outputs.pipeline_tests == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6.3.0
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: requirements-ml.txt
+      - name: Run the investor workflow and retraining pipeline tests
         run: |
-          for _ in $(seq 1 60); do
-            if curl -fsS --max-time 3 http://127.0.0.1:5000/health >/dev/null 2>&1 &&
-              curl -fsS --max-time 3 http://127.0.0.1:8080/api/v2/monitor/health >/dev/null 2>&1; then
-              curl -fsS http://127.0.0.1:8080/api/v2/monitor/health; echo
-              exit 0
-            fi
-            sleep 5
-          done
-          echo "::error::MLflow or the Airflow API server did not become healthy"
-          exit 1
-      - name: No DAG import errors
+          python -m pip install -r requirements-ml.txt
+          python -m unittest -v tests.test_investor tests.test_tracking tests.test_pipeline_data \
+            tests.test_pipeline_datasets tests.test_pipeline_contract tests.test_pipeline_compare \
+            tests.test_pipeline_metrics tests.test_pipeline_promote tests.test_pipeline_retrain
+
+  # models/investor/manifest.json changes only through the promotion PRs of the retrain workflow.
+  # On the PR: the model and data in R2 match their sha256 and re-score to the manifest's numbers.
+  # After the merge: MLflow alias @champion moves to the merged version.
+  investor-model:
+    name: Investor model manifest
+    needs: [lint, changes]
+    if: needs.changes.outputs.investor_model == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6.0.2
+        with:
+          persist-credentials: false
+      - name: Find the manifest
+        id: manifest
         run: |
-          errors="$($COMPOSE exec -T airflow-scheduler airflow dags list-import-errors --output plain)"
-          echo "$errors"
-          if grep -q '\.py' <<< "$errors"; then echo "::error::DAG import errors"; exit 1; fi
-      - name: Run infra_check through the scheduler
+          if [ -f models/investor/manifest.json ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+            jq -r '"Investor model `\(.model_version)` (data v\(.data_version), MLflow version \(.mlflow_model_version))"' \
+              models/investor/manifest.json >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "present=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::No models/investor/manifest.json yet: the retrain workflow proposes the first one."
+          fi
+      - if: steps.manifest.outputs.present == 'true'
+        uses: actions/setup-python@v6.3.0
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: requirements-ml.txt
+      - if: steps.manifest.outputs.present == 'true'
+        name: Re-score the model from R2 and compare with the manifest
+        env:
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
         run: |
-          for _ in $(seq 1 30); do
-            $COMPOSE exec -T airflow-scheduler airflow dags list --output plain | grep -q infra_check && break
-            sleep 5
-          done
-          $COMPOSE exec -T airflow-scheduler airflow dags trigger infra_check --run-id ci-check
-          for _ in $(seq 1 60); do
-            state="$($COMPOSE exec -T airflow-scheduler airflow dags state infra_check ci-check | tail -n 1)"
-            echo "infra_check: $state"
-            case "$state" in
-              success) exit 0 ;;
-              failed) exit 1 ;;
-            esac
-            sleep 5
-          done
-          echo "::error::infra_check did not finish in time"
-          exit 1
-      - name: Logs
-        if: always()
-        run: |
-          # shellcheck disable=SC2086
-          $COMPOSE ps --all $PIPELINE || true
-          $COMPOSE exec -T airflow-scheduler bash -c \
-            'find /opt/airflow/logs -path "*infra_check*" -name "*.log" -exec tail -n 40 {} +' || true
-          # shellcheck disable=SC2086
-          $COMPOSE logs --tail 80 $PIPELINE || true
+          python -m pip install -r requirements-ml.txt
+          python -m pipeline.verify --manifest models/investor/manifest.json
+      - if: steps.manifest.outputs.present == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        name: Set @champion to the merged model
+        env:
+          MLFLOW_TRACKING_URI: ${{ secrets.MLFLOW_TRACKING_URI }}
+          MLFLOW_TRACKING_USERNAME: ${{ secrets.MLFLOW_TRACKING_USERNAME }}
+          MLFLOW_TRACKING_PASSWORD: ${{ secrets.MLFLOW_TRACKING_PASSWORD }}
+        run: python -m pipeline.verify --manifest models/investor/manifest.json --set-champion
 
   eda:
     name: EDA notebook runs end to end
@@ -363,8 +403,9 @@ jobs:
             echo "::warning::eda/outputs differ from the committed tables: re-run the notebook (make eda) and commit them."
           fi
 
+  # The @champion named by models/investor/manifest.json, checked before it goes into the image.
   model:
-    name: Evaluate the registered model
+    name: Verify the investor champion
     needs: [lint, changes]
     if: needs.changes.outputs.image == 'true'  # runs whenever the image is built: it supplies the model
     runs-on: ubuntu-24.04
@@ -375,67 +416,44 @@ jobs:
       - uses: actions/checkout@v6.0.2
         with:
           persist-credentials: false
-          fetch-depth: 0  # the staleness check diffs against the training commit
       - name: Read the model manifest
         id: manifest
         run: |
-          if [ -f models/manifest.json ]; then
+          if [ -f models/investor/manifest.json ]; then
             echo "present=true" >> "$GITHUB_OUTPUT"
-            echo "python=$(jq -r '.environment.python' models/manifest.json)" >> "$GITHUB_OUTPUT"
-            jq -r '"Registered model `\(.model_version)` trained from commit `\(.train_commit[0:7])`"' \
-              models/manifest.json >> "$GITHUB_STEP_SUMMARY"
+            jq -r '"Champion `\(.model_version)` (data v\(.data_version), MLflow version \(.mlflow_model_version))"' \
+              models/investor/manifest.json >> "$GITHUB_STEP_SUMMARY"
           else
             echo "present=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::No models/manifest.json yet: train locally and run make push-model to register a model."
+            echo "::notice::No models/investor/manifest.json yet: the image is tested with the mock model only."
           fi
       - if: steps.manifest.outputs.present == 'true'
         uses: actions/setup-python@v6.3.0
         with:
-          python-version: ${{ steps.manifest.outputs.python }}  # same Python as the training machine
+          python-version: '3.12'  # the trainer image's Python (Dockerfile.trainer)
           cache: pip
           cache-dependency-path: requirements-ml.txt
       - if: steps.manifest.outputs.present == 'true'
-        name: Check the model matches this commit
-        run: |
-          python -m pip install -r requirements-ml.txt
-          python -m ml.registry check
-      - if: steps.manifest.outputs.present == 'true'
-        name: Pull the model from R2
+        name: Pull the champion, check its sha256 and re-score it against the manifest
         env:
           R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
           R2_BUCKET: ${{ secrets.R2_BUCKET }}
-        run: python -m ml.registry pull
+        run: |
+          python -m pip install -r requirements-ml.txt
+          python -m pipeline.verify --manifest models/investor/manifest.json \
+            --save models/investor/investor_credit_risk.joblib
       - if: steps.manifest.outputs.present == 'true'
-        name: Cache the German Credit download (public OpenML data, never committed)
-        uses: actions/cache@v6.1.0
-        with:
-          path: data/raw
-          key: german-credit-openml-31
-      - if: steps.manifest.outputs.present == 'true'
-        name: Evaluate on the held-out test split and apply the gates
-        run: python -m ml.evaluate
-      - if: steps.manifest.outputs.present == 'true'
-        name: Hand the evaluated model to the image build
+        name: Hand the verified model to the image build
         uses: actions/upload-artifact@v4.6.2
         with:
           name: evaluated-model
           path: |
-            models/manifest.json
-            models/model.joblib
-            models/metadata.json
-            models/monitoring_baseline.json
+            models/investor/manifest.json
+            models/investor/investor_credit_risk.joblib
           if-no-files-found: error
           retention-days: 7
-      - if: always() && steps.manifest.outputs.present == 'true'
-        name: Upload the evaluation report
-        uses: actions/upload-artifact@v4.6.2
-        with:
-          name: model-evaluation
-          path: reports/
-          if-no-files-found: warn
-          retention-days: 30
 
   ml-test:
     name: Training pipeline tests
@@ -449,15 +467,15 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-python@v6.3.0
         with:
-          python-version: '3.12'  # the training Python (models/manifest.json records it)
+          python-version: '3.12'  # the trainer image's Python (Dockerfile.trainer)
           cache: pip
           cache-dependency-path: |
             requirements.txt
             requirements-ml.txt
-      - name: Run training, evaluation, registry and rule set tests on synthetic data
+      - name: Run serving, rule set, tracking and training tests on synthetic data
         run: |
           python -m pip install -r requirements.txt -r requirements-ml.txt
-          python -m unittest tests.test_ml tests.test_registry tests.test_serving tests.test_rules -v
+          python -m unittest tests.test_serving tests.test_rules tests.test_tracking tests.test_investor -v
 
   publish:
     name: Publish API image to GHCR
@@ -491,7 +509,8 @@ jobs:
   # deploy/) are deployed once every needed check passed. The EDA notebook does not block it.
   deploy:
     name: Deploy
-    needs: [lint, changes, test, container, ui, pipeline, model, ml-test]
+    # investor-model: a merged champion is served only once MLflow @champion points at it.
+    needs: [lint, changes, test, container, ui, pipeline, pipeline-test, model, ml-test, investor-model]
     if: >-
       always() && github.event_name == 'push' && github.ref == 'refs/heads/main' &&
       needs.changes.outputs.deploy == 'true' && needs.lint.result == 'success' &&
@@ -499,4 +518,20 @@ jobs:
     uses: ./.github/workflows/deploy.yml
     with:
       ref: ${{ github.sha }}
+    secrets: inherit
+
+  # The retraining stack (MLflow, Pushgateway, trainer image) and monitoring, without the API: it
+  # needs only the checks of what it deploys, so an API model that fails its gate does not hold it
+  # back. When "Deploy" runs too, the two take turns (one deployment at a time).
+  deploy-pipeline:
+    name: Deploy the retraining stack
+    needs: [lint, changes, test, pipeline, pipeline-test]
+    if: >-
+      always() && github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+      needs.changes.outputs.deploy_pipeline == 'true' && needs.lint.result == 'success' &&
+      !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled')
+    uses: ./.github/workflows/deploy.yml
+    with:
+      ref: ${{ github.sha }}
+      scope: pipeline
     secrets: inherit

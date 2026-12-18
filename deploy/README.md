@@ -4,35 +4,37 @@ One Linux VM with Docker runs the API, its monitoring stack and the training pip
 
 | Service | Listens on | Purpose |
 |---|---|---|
-| `caddy` | `:80`, `:443` (public) | HTTPS for `API_HOST` (API at `/`, UI at `/ui/`), `GRAFANA_HOST`, `AIRFLOW_HOST` and `MLFLOW_HOST`; plain HTTP to the API on the bare IP; never serves `/metrics` |
+| `caddy` | `:80`, `:443` (public) | HTTPS for `API_HOST` (API at `/`, UI at `/ui/`), `GRAFANA_HOST` and `MLFLOW_HOST`; plain HTTP to the API on the bare IP; never serves `/metrics` |
 | `api` | `127.0.0.1:8000` | FastAPI with the trained model baked into the image, or the mock with `MOCK_MODEL=true` in `shared/.env` |
 | `ui` | `127.0.0.1:8501` | Streamlit interface, available at `https://<API_HOST>/ui/` and connected to the local API |
-| `prometheus` | `127.0.0.1:9090` | scrapes the API every 15 s, evaluates `monitoring/alert_rules.yml` |
+| `prometheus` | `127.0.0.1:9090` | scrapes the API and the Pushgateway every 15 s, evaluates `monitoring/alert_rules.yml` |
 | `alertmanager` | `127.0.0.1:9093` | routes alerts to the receiver |
 | `alert-receiver` | `127.0.0.1:9095` | `monitoring/webhook.py`, logs each notification and can send API down and recovery alerts via Zalo |
 | `grafana` | `127.0.0.1:3000` | provisioned data source and the Credit Risk API Monitoring dashboard |
-| `postgres` | `127.0.0.1:5432` | metadata for Airflow (database `airflow`) and MLflow (database `mlflow`); data in the `postgres-data` volume |
+| `postgres` | `127.0.0.1:5432` | MLflow tracking and registry data (database `mlflow`); data in the `postgres-data` volume |
 | `mlflow` | `127.0.0.1:5000` | experiment tracking and model registry, at `https://<MLFLOW_HOST>` behind a Caddy login; artifacts in the `mlflow-artifacts` volume, or on R2 once `MLFLOW_ARTIFACTS_DESTINATION` is set |
-| `airflow-api-server` | `127.0.0.1:8080` | Airflow web UI and API, at `https://<AIRFLOW_HOST>` (user `admin`) |
-| `airflow-scheduler`, `airflow-dag-processor`, `airflow-triggerer` | none | Airflow 3 with the LocalExecutor; tasks run in the scheduler, limited to 1 CPU so the API keeps the other core |
-| `airflow-init` | none | one-shot: migrates the Airflow database and creates the admin user, then exits |
+| `pushgateway` | `127.0.0.1:9091` | holds the metrics each retraining run pushes (`job="investor_retrain"`); kept in the `pushgateway-data` volume across restarts |
+| `trainer` | none | one-off retraining job (`python -m pipeline.retrain`), profile `jobs`: `up` never starts it. The retrain workflow runs it over SSH; limited to 1 CPU and 4 GB so the API keeps the other core |
 
 Every service uses the host network, so the files in `monitoring/` work unchanged: they address the other services on `127.0.0.1`. Only ports 80 and 443 are reachable from outside. Allow them in the cloud firewall as well (on Oracle Cloud, the subnet's Security List or NSG).
 
-The Airflow image (`Dockerfile.airflow`) carries the DAGs (`pipeline/dags/`) and the training code (`ml/`). Training runs in a separate virtualenv, `/opt/ml-venv`, with the exact versions of `requirements-ml.txt`, because Airflow's own constraints pin other pandas and numpy versions. The `infra_check` DAG (trigger it in the Airflow UI) checks MLflow, that virtualenv and an MLflow run end to end.
+The trainer image (`Dockerfile.trainer`) carries `ml/`, `pipeline/` and the exact versions of `requirements-ml.txt`. `remote-deploy.sh` builds it on every deployment and records the release commit in it (`TRAIN_COMMIT`). How a run works is described in `ml/README.md` and `docs/superpowers/specs/2026-12-16-investor-retraining-design.md`.
 
-`API_HOST`, `GRAFANA_HOST`, `AIRFLOW_HOST` and `MLFLOW_HOST` must be DNS names that point to the server. Without a domain, use [sslip.io](https://sslip.io), which resolves a name to the IP address written inside it: `grafana.140-245-112-169.sslip.io` resolves to `140.245.112.169`. Caddy obtains and renews the Let's Encrypt certificates itself.
+`API_HOST`, `GRAFANA_HOST` and `MLFLOW_HOST` must be DNS names that point to the server. Without a domain, use [sslip.io](https://sslip.io), which resolves a name to the IP address written inside it: `grafana.140-245-112-169.sslip.io` resolves to `140.245.112.169`. Caddy obtains and renews the Let's Encrypt certificates itself.
 
 ## Layout on the server
 
 ```text
 ~/credit-risk/
   releases/<commit>/   one directory per deployed commit (git archive); the newest 5 are kept
-  current              symlink to the live release
+  current              symlink to the release whose API and UI are live
+  pipeline             symlink to the release whose retraining stack is live (the retrain workflow runs its trainer)
   shared/.env          host names, passwords and keys from deploy/.env.example (mode 600, never in git)
 ```
 
-`deploy/remote-deploy.sh <release>` starts the serving stack of a release (everything except Postgres, MLflow and Airflow) with `docker compose up -d --build`. It waits until the API health and model readiness checks pass and the UI responds at its internal health endpoint, then points `current` at the release. If a check fails within 60 seconds, it starts the previous release again and exits 1. Only after the release is live does it start the training pipeline services and wait for MLflow and the Airflow API server; if they fail, the deployment prints a warning but stays live, because serving does not depend on them. Prometheus, Alertmanager, Grafana, Postgres and MLflow keep their data in named volumes, so the data survives every deployment.
+`deploy/remote-deploy.sh <release>` starts the serving stack of a release (everything except Postgres, MLflow, the Pushgateway and the trainer) with `docker compose up -d --build`. It waits until the API health and model readiness checks pass and the UI responds at its internal health endpoint, then points `current` at the release. If a check fails within 60 seconds, it starts the previous release's serving stack again (never its Airflow containers, and the training pipeline keeps running) and exits 1. Only after the release is live does it start the training pipeline services, build the trainer image and wait for MLflow and the Pushgateway, then points `pipeline` at the release; if they fail, the deployment prints a warning but stays live, because serving does not depend on them.
+
+`deploy/remote-deploy.sh <release> --pipeline-only` deploys the retraining stack alone: Postgres, MLflow, the Pushgateway and the monitoring services (Prometheus, Alertmanager, Grafana), with `--remove-orphans` so containers the release no longer defines (Airflow) are removed, then builds the trainer image and points `pipeline` at the release. The API, the UI, the alert receiver, Caddy and `current` are left as they are. It exits 1 if MLflow or the Pushgateway does not get ready. Prometheus, Alertmanager, Grafana, Postgres, MLflow and the Pushgateway keep their data in named volumes, so the data survives every deployment.
 
 ### Training pipeline secrets
 
@@ -43,13 +45,8 @@ cd ~/credit-risk/shared
 mlflow_password=$(openssl rand -hex 16)
 mlflow_hash=$(docker run --rm caddy:2.11.9 caddy hash-password --plaintext "$mlflow_password")
 cat >> .env <<EOF
-AIRFLOW_HOST=airflow.<ip-with-dashes>.sslip.io
 MLFLOW_HOST=mlflow.<ip-with-dashes>.sslip.io
 POSTGRES_PASSWORD=$(openssl rand -hex 24)
-AIRFLOW_ADMIN_PASSWORD=$(openssl rand -hex 16)
-AIRFLOW_FERNET_KEY=$(openssl rand -base64 32 | tr '+/' '-_')
-AIRFLOW_API_SECRET_KEY=$(openssl rand -hex 32)
-AIRFLOW_JWT_SECRET=$(openssl rand -hex 32)
 MLFLOW_BASIC_AUTH_USER=mlflow
 MLFLOW_BASIC_AUTH_PASSWORD=$mlflow_password
 MLFLOW_BASIC_AUTH_HASH='$mlflow_hash'
@@ -57,21 +54,23 @@ EOF
 chmod 600 .env
 ```
 
-Read a password back with, for example, `grep ^AIRFLOW_ADMIN_PASSWORD ~/credit-risk/shared/.env`. `POSTGRES_PASSWORD` only takes effect when the `postgres-data` volume is first created; changing it later needs `ALTER ROLE credit PASSWORD ...` in Postgres as well.
+Read a password back with, for example, `grep ^MLFLOW_BASIC_AUTH_PASSWORD ~/credit-risk/shared/.env`. `POSTGRES_PASSWORD` only takes effect when the `postgres-data` volume is first created; changing it later needs `ALTER ROLE credit PASSWORD ...` in Postgres as well.
 
 ## Continuous deployment (GitHub Actions)
 
-`.github/workflows/deploy.yml` is the last job ("Deploy") of the "Credit Risk API CI/CD" workflow. It runs on a push to `main` that changes something the server runs (the API, the model, the images, the UI, `monitoring/` or `deploy/`), once the checks that change needs have passed. A push that only changes documentation, `experiments/` or the EDA notebook is not deployed. The workflow can also be started by hand from the Actions tab ("Deploy to the server", Run workflow) with any commit, which is how to roll back. It:
+`.github/workflows/deploy.yml` is called by two jobs of the "Credit Risk API CI/CD" workflow: "Deploy" (scope `full`, described here) and "Deploy the retraining stack" (scope `pipeline`, below). "Deploy" is the last job. It runs on a push to `main` that changes something the server runs (the API, the model, the images, the UI, `monitoring/` or `deploy/`), once the checks that change needs have passed. A push that only changes documentation, `experiments/` or the EDA notebook is not deployed. The workflow can also be started by hand from the Actions tab ("Deploy to the server", Run workflow) with any commit, which is how to roll back. It:
 
-1. pulls the model named in `models/manifest.json` from R2 and checks every file's sha256 (repository secrets `R2_*`; the server never holds R2 credentials);
+1. pulls the investor `@champion` named in `models/investor/manifest.json` from R2 and checks its sha256 (repository secrets `R2_*`; the API never reads R2);
 2. loads the deploy key and the pinned host keys from secrets (the connection fails if the server's host key is different);
-3. uploads `git archive` of the commit and the model files to `~/credit-risk/releases/<commit>`;
+3. uploads `git archive` of the commit and the bundle (`models/investor/investor_credit_risk.joblib`) to `~/credit-risk/releases/<commit>`;
 4. runs `remote-deploy.sh`, which builds the image with the model inside, then checks the health and that `/model/info` is `ready` (automatic rollback), and checks the public health URL;
 5. deletes the key from the runner.
 
-The API serves the trained model unless `MOCK_MODEL=true` is set in `shared/.env`. A commit without `models/manifest.json` (or a model that fails to load) is not ready with `MOCK_MODEL=false`, so the deployment rolls back. Rolling back to an older commit also brings back that commit's model.
+The API serves the trained model unless `MOCK_MODEL=true` is set in `shared/.env`. A commit without `models/investor/manifest.json` is not deployed: the workflow fails before it touches the server, so the running release keeps serving. A model that fails to load is not ready with `MOCK_MODEL=false`, so the deployment rolls back. Rolling back to an older commit also brings back that commit's model.
 
 Only one deployment runs at a time; a second one waits for the first to finish.
+
+"Deploy the retraining stack" runs on a push to `main` that changes the trainer (`pipeline/`, `ml/`, `requirements-ml.txt`, `Dockerfile.trainer`), `monitoring/` or `deploy/`, once lint, the API and monitoring checks, the trainer image job and the retraining pipeline tests have passed. It does not wait for the API's model checks, so a champion the API cannot serve does not hold back retraining. It uploads the commit without model files and runs `remote-deploy.sh <release> --pipeline-only`; the public health check is skipped. To run it by hand: "Deploy to the server", Run workflow, scope `pipeline`.
 
 ### One-time setup
 
@@ -128,9 +127,30 @@ ssh -i <key> -N -L 9090:127.0.0.1:9090 -L 9093:127.0.0.1:9093 ubuntu@<server>
 
 Then open http://127.0.0.1:9090/targets and http://127.0.0.1:9093.
 
-## Open Airflow and MLflow
+### Retraining job (R2 token)
 
-- Airflow: `https://<AIRFLOW_HOST>`, user `admin`, password `AIRFLOW_ADMIN_PASSWORD` from `shared/.env`.
+The trainer reads and writes `pipeline/investor/` in the R2 bucket. Create an R2 API token with **Object Read & Write** on the bucket only, then add its values to `~/credit-risk/shared/.env` (never printed, never in git):
+
+```text
+R2_ACCOUNT_ID=...
+R2_ACCESS_KEY_ID=...
+R2_SECRET_ACCESS_KEY=...
+R2_BUCKET=...
+```
+
+Without them every retraining run ends with `status=failed`. The retrain workflow (`.github/workflows/retrain.yml`) runs the job at 05:00 Vietnam time; to run it by hand on the server:
+
+```bash
+cd ~/credit-risk/pipeline/deploy
+install -d -m 0777 /tmp/credit-risk-retrain
+docker compose --project-name credit-risk --env-file ~/credit-risk/shared/.env --profile jobs run --rm trainer
+cat /tmp/credit-risk-retrain/result.json
+```
+
+Add `nice -n 10 python -m pipeline.retrain --result /out/result.json --release-next` after `trainer` to release the next held-back month first. The Airflow containers of the earlier setup are removed by the first deployment of this version, full or pipeline-only (`--remove-orphans`); their database `airflow` stays in Postgres, unused.
+
+## Open MLflow
+
 - MLflow: `https://<MLFLOW_HOST>`, user and password `MLFLOW_BASIC_AUTH_USER` / `MLFLOW_BASIC_AUTH_PASSWORD` from `shared/.env` (checked by Caddy). Python clients outside the server set `MLFLOW_TRACKING_URI=https://<MLFLOW_HOST>`, `MLFLOW_TRACKING_USERNAME` and `MLFLOW_TRACKING_PASSWORD`.
 
 ## Check the alerting path
@@ -163,7 +183,7 @@ when `CreditAPIDown` fires and another when Prometheus can scrape the API again.
 one minute of failed scrapes. Allow for the alert evaluation and Alertmanager's grouping delay
 when testing. A prolonged outage can trigger a reminder every four hours.
 
-The receiver also sends Zalo messages when `CreditAPIHighLatency` (p95 above 500 ms) or `CreditAPIHighErrorRate` (5xx above 5%) fires or clears. Both rules use a five-minute measurement window.
+The receiver also sends Zalo messages when `CreditAPIHighLatency` (p95 above 500 ms) or `CreditAPIHighErrorRate` (5xx above 5%) fires or clears. Both rules use a five-minute measurement window. `CreditRetrainStale` sends one when no retraining run has succeeded for two days (or none ever reported success), and another when a run succeeds again.
 
 Leaving both settings empty enables log-only delivery. If Zalo rejects a message or is unreachable,
 the receiver returns an error so Alertmanager can retry.
@@ -207,5 +227,5 @@ The external monitor then handles Zalo outage and recovery messages, and the API
 ## Operations
 
 - Logs: `dc logs -f <service>` (alias above). Each container keeps at most 3 x 10 MB.
-- Data: Prometheus keeps 15 days. `dc down -v` deletes all volumes, including the Grafana, Prometheus, Postgres (Airflow and MLflow history) and MLflow artifact data.
+- Data: Prometheus keeps 15 days. `dc down -v` deletes all volumes, including the Grafana, Prometheus, Pushgateway, Postgres (MLflow history) and MLflow artifact data.
 - Containers restart automatically, also after a reboot (`restart: unless-stopped`).

@@ -1,7 +1,6 @@
-# Training, evaluation and the R2 model registry (ml/).
-# Pinned exactly: models are pickled, so the machine that trains and CI that evaluates
-# must load them with the same versions. `make check-model` / CI compare these
-# versions with the ones recorded in models/manifest.json.
+# Training (ml/), the retraining pipeline (pipeline/) and the API image.
+# Pinned exactly: models are pickled, so the trainer that saves them, CI that re-scores them
+# and the API that serves them must load them with the same versions.
 pandas==3.0.5
 numpy==2.5.3
 scikit-learn==1.9.1
@@ -14,3 +13,8 @@ matplotlib==3.11.2
 xgboost==3.4.1
 catboost==1.2.10
 python-calamine==0.10.0
+# Parquet data versions of the retraining pipeline (pipeline/).
+pyarrow==26.0.1
+# MLflow client for the optional run record (ml/tracking.py); same version as the server.
+# Not installed in the API image.
+mlflow-skinny==3.18.1

@@ -1,10 +1,10 @@
 **
 !Dockerfile
 !Dockerfile.ui
+!Dockerfile.trainer
 !requirements.txt
 !requirements-ui.txt
 !requirements-ml.txt
-!requirements-pipeline.txt
 !pipeline/
 !pipeline/**
 !credit_risk_ui.py
@@ -14,10 +14,9 @@
 !app/**
 !ml/
 !ml/**
-!models/
-!models/model.joblib
-!models/metadata.json
-!models/monitoring_baseline.json
-!models/manifest.json
+# Only the investor champion; models/.gitignore keeps models/ present for COPY when there is none yet.
+!models/.gitignore
+!models/investor/manifest.json
+!models/investor/investor_credit_risk.joblib
 **/__pycache__/
 **/*.py[cod]
