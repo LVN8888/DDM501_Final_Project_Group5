@@ -7,6 +7,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
+from zipfile import ZipFile
 
 import joblib
 import numpy as np
@@ -58,7 +59,8 @@ class LoanTests(unittest.TestCase):
             patch("ml.run.load_loans", return_value=raw),
             threadpool_limits(1),
         ):
-            output = Path(directory)
+            output = Path(directory) / "results"
+            output.mkdir()
             report = run(output=output, trials=1)
             bundle = joblib.load(output / "investor_credit_risk.joblib")
             self.assertEqual(bundle["threshold"], report["threshold"])
@@ -84,10 +86,12 @@ class LoanTests(unittest.TestCase):
             )
             self.assertEqual(report["stages"]["F1"]["rows"], len(test))
             comparison = pd.read_csv(output / "model_comparison.csv")
-            self.assertEqual(len(comparison), 13)
-            self.assertIn("One-Class SVM", comparison["Model"].values)
-            self.assertNotEqual(report["selected_model"], "One-Class SVM")
-            self.assertEqual(len(pd.read_csv(output / "one_class_folds.csv")), 5)
+            self.assertEqual(len(comparison), 12)
+            self.assertIn(report["selected_model"], comparison["Model"].values)
+            self.assertNotIn("One-Class SVM", comparison["Model"].values)
+            self.assertFalse((output / "one_class_folds.csv").exists())
+            with ZipFile(output.with_suffix(".zip")) as archive:
+                self.assertNotIn("one_class_folds.csv", archive.namelist())
             self.assertEqual(bundle["target_recall"], 0.60)
             for rule, key in [("Screening", "threshold"), ("Maximum F2", "f2_threshold"), ("F1", "f1_threshold")]:
                 stage = report["stages"][rule]

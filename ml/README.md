@@ -13,7 +13,7 @@ Each module follows one numbered step in [Credit_Risk_Assessment.ipynb](../eda/C
 | 6 | [feature_engineering.py](feature_engineering.py) | Derive features, check signals and build preprocessing pipelines |
 | 7 | [baseline.py](baseline.py) | Score the majority baseline over five chronological folds |
 | 8 | [model_build.py](model_build.py) | Compare four classifier families |
-| 9 | [balancing.py](balancing.py) | Compare class weights and SMOTENC and benchmark a One-Class SVM |
+| 9 | [balancing.py](balancing.py) | Compare class weights and SMOTENC |
 | 10 | [tuning.py](tuning.py) | Tune boosting, select a model, calibrate and choose thresholds |
 | 11 | [evaluate.py](evaluate.py) | Compare precision, recall, F1, F2, review volume and errors on the holdout |
 | 12 | [export.py](export.py) | Measure importance, profile inputs, export results and provide monthly monitoring |
@@ -38,9 +38,7 @@ Use a fresh output directory to avoid retaining files from previous runs.
 
 The five expanding time folds measure average precision (AP) on later loans.
 The selection rule favors the first supervised candidate within 0.01 AP of the
-leader and at least 0.01 above the majority baseline. The One-Class SVM learns
-from earlier nondefaults in each fold. Its anomaly scores appear in
-`one_class_folds.csv` and `model_comparison.csv` for comparison only.
+leader and at least 0.01 above the majority baseline.
 
 The first four validation blocks fit the sigmoid calibrator. The fifth sets
 the cutoffs below. The selected classifier is then refitted on all training loans.
