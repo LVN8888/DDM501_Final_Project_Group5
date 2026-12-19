@@ -1,5 +1,17 @@
 # DDM501_Final_Project_Group5
 
+## Problem
+
+A peer-to-peer lending platform decides, for each loan application, to approve it, reject it or refer
+it to a credit officer. The model estimates the probability that the loan defaults within its first
+12 months from seven fields known at decision time (issue date, amount, term, interest rate, income,
+country and risk rating). The credit rule set RB-2.0 turns that probability into the decision. About
+8% of recent loans default, so models are compared by average precision and the decision threshold
+minimizes 5 × missed defaults + false alarms.
+
+[`docs/problem.md`](docs/problem.md) defines the problem: target, data, inputs, metrics, current
+results and known limitations.
+
 ## Makefile
 
 `make help` lists every target. The recipes only call `python` and `docker`, so they work from PowerShell, cmd or Git Bash (GNU Make, for example `choco install make`). Pass another interpreter with `PYTHON=`, for example `make test PYTHON=.venv/Scripts/python`.

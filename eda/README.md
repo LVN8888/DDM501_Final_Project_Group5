@@ -1,28 +1,39 @@
-# Phân tích khám phá dữ liệu (EDA): German Credit
+# Exploration and model study: investor loans
 
-Toàn bộ nằm trong một notebook: [`eda_german_credit.ipynb`](eda_german_credit.ipynb). Notebook xem xét dữ liệu trước khi huấn luyện bất kỳ mô hình nào, và biến những gì tìm được thành khuyến nghị cho pipeline huấn luyện (`ml/`) và API: tên nhóm đã sửa, danh sách feature, cách mã hóa, cách chia dữ liệu và chọn ngưỡng, thiết lập fairness.
+[`Credit_Risk_Assessment.ipynb`](Credit_Risk_Assessment.ipynb) explores the loan workbook and builds
+the default model step by step. Each step explains what it does, why, and how it decides. The problem
+itself (decision, target, data, metrics, limitations) is defined in
+[`docs/problem.md`](../docs/problem.md).
 
-| § | Phần |
+| Step | Work |
 |---|---|
-| 0 | Thiết lập: data contract (nhãn đã sửa, khoảng giá trị, các cột số dạng mã), tham số, hàm phụ trợ, nạp dữ liệu |
-| 1 | Bối cảnh dữ liệu và biến mục tiêu (nguồn gốc, lấy mẫu dư, chi phí nghiệp vụ) |
-| 2 | Chất lượng dữ liệu, gồm cả bảng mã công khai bị sai (§2.4, Grömping 2019) |
-| 3 | Phân phối từng biến |
-| 4 | Feature so với mục tiêu: phân phối của khách hàng tốt và xấu, mỗi feature một kiểm định |
-| 5 | Sức mạnh feature (IV, AUC, tỷ lệ vỡ nợ theo nhóm) và sự trùng lặp |
-| 6 | Chân dung người vỡ nợ (đặc điểm đơn lẻ, cặp đặc điểm, cây độ sâu 3; chỉ dùng tập train) |
-| 7 | Thuộc tính nhạy cảm và biến đại diện (proxy) |
-| 8 | Độ tin cậy của các con số từ 1.000 dòng |
-| 9 | Tổng kết, khuyến nghị, các quyết định còn mở |
+| 1 | Define the target: default within 12 months, at the time of the credit decision |
+| 2 | Load the workbook, inspect types, ranges and missing values, keep the 7 inputs and the target |
+| 3 | Drop loans without an outcome, keep issues from October 2023, hold out the newest 20% |
+| 4 | Explore the training loans: outcomes, distributions, default rate by rating and country, leakage check |
+| 5 | Clean inputs and audit missing values |
+| 6 | Derive features (log amounts, affordability ratios, issue month) and build the preprocessing |
+| 7 | Majority baseline on five expanding time folds |
+| 8 | Compare logistic regression, gradient boosting, random forest and XGBoost |
+| 9 | Compare class weights and SMOTENC; benchmark a One-Class SVM |
+| 10 | Tune boosting, select the model, calibrate it and choose the thresholds |
+| 11 | Evaluate the holdout: precision, recall, cost, calibration, deciles, worst errors |
+| 12 | Permutation importance and export |
 
-**Quan trọng:** nhãn nhóm công bố kèm OpenML `credit-g` sai ở 8 cột. Notebook dịch chúng về đúng nghĩa (§0, §2.4) và khuyến nghị dùng tên đã sửa ở mọi nơi.
+The notebook is the study. The same steps run as modules in [`ml/`](../ml/README.md)
+(`python -m ml.run`), which is the code that trains the models the API serves and the retraining
+pipeline compares. Change both when a step changes.
 
-Phần giải thích và chữ trên biểu đồ viết bằng tiếng Việt. Tên cột, tên nhóm (giá trị trong data contract, ví dụ `no account`) và tên cột của các bảng trong `eda/outputs/` giữ tiếng Anh để khớp với code.
+## How to run
 
-## Cách chạy
+1. Put the workbook at `data/loan_dataset_investor.xlsx`. It is git-ignored and must never be
+   committed; ask the team for it.
+2. Use an environment with `requirements-ml.txt`, open the notebook in VS Code or Jupyter from the
+   repository root or from `eda/`, and run all cells.
 
-1. `pip install pandas numpy matplotlib scipy scikit-learn ipykernel` (thư viện của EDA không nằm trong `requirements.txt` của API).
-2. Mở notebook trong VS Code hoặc Jupyter, chọn môi trường Python đó, rồi **Run All** (khoảng 20 giây).
-3. Lần chạy đầu tiên, dữ liệu được tải từ OpenML về `data/raw/german_credit.csv`. `data/` đã được git-ignore: không bao giờ commit dữ liệu.
+The notebook writes its model and tables to `investor_results/` in the folder it runs from. Those
+files include incomes and outcomes of individual loans: keep them private and out of git. The model
+it saves can be loaded only after running the notebook's definition cells; the API serves the bundle
+written by `ml.run` instead.
 
-Hình lưu vào `eda/figures/`, bảng kết quả lưu vào `eda/outputs/`. Cả hai chỉ chứa số tổng hợp (đếm, tỷ lệ, biểu đồ), không bao giờ chứa dòng dữ liệu của từng người vay.
+`figures/` and `outputs/` belong to the retired German Credit notebook and are kept as history.
