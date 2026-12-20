@@ -1,0 +1,18 @@
+,current,proposed
+approve loans,147389.0,137116.0
+reject loans,12290.0,22563.0
+refer loans,28167.0,28432.0
+error (422) loans,271.0,6.0
+approve share,0.783496441044669,0.7288868098045366
+reject share,0.06533168187883073,0.1199413131189632
+refer share,0.14973128425394833,0.15113998203245851
+error (422) share,0.0014405928225519225,3.189504404173998e-05
+mean predicted PD (scored loans),0.09285098462307935,0.08777740572100028
+refer: HIGH_LOAN_AMOUNT,6328.0,6328.0
+refer: LONG_TERM_LOAN,13923.0,13923.0
+refer: HIGH_RISK_RATING,8636.0,8652.0
+refer: INCOME_UNKNOWN,36.0,301.0
+422: initial_interest_rate,5.0,5.0
+422: customer_risk_rating,1.0,1.0
+422: combined_income,269.0,
+refer: THIN_COUNTRY,,36.0

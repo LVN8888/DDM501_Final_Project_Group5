@@ -1,0 +1,13 @@
+group,field,training_range,below,above,outside,share
+holdout,issued_amount,102 to 15000,3952,164,4116,0.06538211046336155
+holdout,initial_loan_duration,3 to 120,0,0,0,0.0
+holdout,initial_interest_rate,0.045 to 0.3365,0,0,0,0.0
+holdout,combined_income,0 to 177872,0,0,0,0.0
+holdout,country,levels with 30+ loans,0,0,0,0.0
+holdout,customer_risk_rating,levels with 30+ loans,0,0,0,0.0
+recent,issued_amount,102 to 15000,14864,1651,16515,0.0877911087248893
+recent,initial_loan_duration,3 to 120,0,13923,13923,0.07401244969885763
+recent,initial_interest_rate,0.045 to 0.3365,5,8270,8275,0.043988581574233056
+recent,combined_income,0 to 177872,0,0,0,0.0
+recent,country,levels with 30+ loans,0,37,37,0.0001966861049240632
+recent,customer_risk_rating,levels with 30+ loans,0,38,38,0.00020200194559768654
