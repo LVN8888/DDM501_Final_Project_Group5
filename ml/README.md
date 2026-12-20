@@ -53,9 +53,8 @@ Flag a loan when its calibrated probability is at least the saved cutoff.
 | Calibrated cost | `cost_threshold` | Lowest value of five times missed defaults plus false alarms on a 0.01 grid |
 
 Set the screening target in [config.py](config.py). It must exceed `RECALL_FLOOR`
-(0.50) and be at most 1. Actual recall can differ on later loans. The screening
-rule drives the confusion matrix, `predicted_risk` and the worst-error report.
-The API, approval monitoring and retraining comparison use `cost_threshold`.
+(0.50) and be at most 1. Actual recall can differ on later loans. The screening rule drives the confusion matrix, `predicted_risk`, the worst-error report,
+the API and approval monitoring. The retraining comparison uses `cost_threshold`.
 In older bundles, `threshold` held the F1 cutoff. New bundles store F1 separately.
 
 Use `figures/thresholds.png` and `validation_costs.csv` to inspect the validation
@@ -72,9 +71,8 @@ With `--export-predictions`, compare `predicted_risk`, `previous_prediction`,
 
 The notebook and Step 11 share [policy.py](policy.py). Each run loads
 [rule_set.json](../app/rules/rule_set.json) once, respecting `RULE_SET_PATH`.
-Any rule hit sends the loan to review (`refer`). Otherwise the assessment uses
-`approve` below the screening cutoff and `reject` at or above it. The API uses
-the cost cutoff, so automatic decisions can differ.
+Any rule hit sends the loan to review (`refer`). Otherwise both the assessment
+and the API use `approve` below the screening cutoff and `reject` at or above it.
 
 `policy_summary.csv` counts loans, model flags and observed defaults by decision.
 With `--export-predictions`, both row-level tables include `decision`, `reason_codes`,

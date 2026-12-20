@@ -48,7 +48,7 @@ class PredictionResponse(BaseModel):
     decision: Literal["approve", "reject", "refer"] = Field(
         description=(
             "Policy decision (rule set RB-2.0): refer to a credit officer when any reason code fired; otherwise "
-            "approve when the probability is below the model's cost threshold, and reject at or above it."
+            "approve when the probability is below the model's screening threshold, and reject at or above it."
         )
     )
     reason_codes: list[str] = Field(

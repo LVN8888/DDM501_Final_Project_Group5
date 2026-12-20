@@ -1,6 +1,6 @@
 """Step 8 · Compare candidate models."""
 
-from sklearn.ensemble import HistGradientBoostingClassifier, RandomForestClassifier
+from sklearn.ensemble import HistGradientBoostingClassifier, RandomForestClassifier, VotingClassifier
 from sklearn.linear_model import LogisticRegression
 from xgboost import XGBClassifier
 
@@ -16,16 +16,25 @@ def compare_models(X_train, y_train, cv, cache):
     pipelines["Random Forest"] = candidate(
         RandomForestClassifier(n_estimators=200, max_depth=5, random_state=SEED, n_jobs=2), cache
     )
-    pipelines["XGBoost"] = candidate(
-        XGBClassifier(
-            n_jobs=2,
-            n_estimators=150,
-            max_depth=3,
-            learning_rate=0.05,
-            subsample=0.8,
-            colsample_bytree=0.8,
-            eval_metric="logloss",
-            random_state=SEED,
+    xgb = XGBClassifier(
+        n_jobs=2,
+        n_estimators=150,
+        max_depth=3,
+        learning_rate=0.05,
+        subsample=0.8,
+        colsample_bytree=0.8,
+        eval_metric="logloss",
+        random_state=SEED,
+    )
+    pipelines["XGBoost"] = candidate(xgb, cache)
+    pipelines["Soft Voting"] = candidate(
+        VotingClassifier(
+            estimators=[
+                ("logistic", LogisticRegression(max_iter=1000, random_state=SEED)),
+                ("rf", RandomForestClassifier(n_estimators=200, max_depth=5, random_state=SEED, n_jobs=2)),
+                ("xgb", xgb),
+            ],
+            voting="soft",
         ),
         cache,
     )
