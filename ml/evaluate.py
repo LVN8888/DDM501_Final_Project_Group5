@@ -24,6 +24,7 @@ from sklearn.metrics import (
 from ml.config import LABELS, LOAN_INPUTS
 from ml.data import save_plot
 from ml.data_cleaning import RATINGS, clean
+from ml.policy import apply_policy
 
 
 def load_model(output):
@@ -33,7 +34,7 @@ def load_model(output):
     return model, {**bundle, "model": {"file": path.name}}
 
 
-def evaluate(holdout, cleaned, best_model, calibrated_model, winner, thresholds, output):
+def evaluate(holdout, cleaned, best_model, calibrated_model, winner, thresholds, output, rules):
     best_name = winner["Model"]
     features = LOAN_INPUTS
     labels = LABELS
@@ -41,14 +42,14 @@ def evaluate(holdout, cleaned, best_model, calibrated_model, winner, thresholds,
     y_test = holdout["risk"].to_numpy()
     y_prob = best_model.predict_proba(X_test)[:, 1]
     calibrated_prob = calibrated_model.predict_proba(X_test)[:, 1]
-    rules = {
+    cutoffs = {
         "Calibrated F1": ("f1_prediction", thresholds["f1_threshold"]),
         "Previous screening": ("previous_prediction", thresholds["previous_threshold"]),
         "Screening": ("predicted_risk", thresholds["threshold"]),
         "Maximum F2": ("f2_prediction", thresholds["f2_threshold"]),
         "Calibrated cost": ("cost_prediction", thresholds["cost_threshold"]),
     }
-    predictions = {column: (calibrated_prob >= cutoff).astype(int) for column, cutoff in rules.values()}
+    predictions = {column: (calibrated_prob >= cutoff).astype(int) for column, cutoff in cutoffs.values()}
     y_pred = predictions["predicted_risk"]
     print(classification_report(y_test, y_pred, target_names=labels, zero_division=0))
 
@@ -79,7 +80,7 @@ def evaluate(holdout, cleaned, best_model, calibrated_model, winner, thresholds,
         metrics("Original 0.50", y_prob, y_prob >= 0.5, 0.5),
         metrics("Calibrated 0.50", calibrated_prob, calibrated_prob >= 0.5, 0.5),
     ]
-    for stage, (column, cutoff) in rules.items():
+    for stage, (column, cutoff) in cutoffs.items():
         rows.append(metrics(stage, calibrated_prob, predictions[column], cutoff))
     evaluation = pd.DataFrame(rows)
     print(
@@ -123,6 +124,8 @@ def evaluate(holdout, cleaned, best_model, calibrated_model, winner, thresholds,
         )
 
     print(summarize_risk("decile"))
+    policy = apply_policy(credit_assessment, credit_assessment["risk_probability"], thresholds["threshold"], rules)
+    credit_assessment[policy.columns] = policy
     mistakes = credit_assessment["actual_risk"] != credit_assessment["predicted_risk"]
     worst = credit_assessment.loc[mistakes].nlargest(20, "error")
 

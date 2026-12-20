@@ -68,6 +68,21 @@ missed defaults and FP counts false alarms.
 With `--export-predictions`, compare `predicted_risk`, `previous_prediction`,
 `f1_prediction`, `f2_prediction` and `cost_prediction` in `credit_risk_assessment.csv`.
 
+## Credit policy
+
+The notebook and Step 11 share [policy.py](policy.py). Each run loads
+[rule_set.json](../app/rules/rule_set.json) once, respecting `RULE_SET_PATH`.
+Any rule hit sends the loan to review (`refer`). Otherwise the assessment uses
+`approve` below the screening cutoff and `reject` at or above it. The API uses
+the cost cutoff, so automatic decisions can differ.
+
+`policy_summary.csv` counts loans, model flags and observed defaults by decision.
+With `--export-predictions`, both row-level tables include `decision`, `reason_codes`,
+`rules_not_evaluated` and `rule_set_version`. Multiple codes are separated by `|`.
+The ZIP includes the rule snapshot as `rule_set.json`. To replay a saved bundle,
+pass the raw loans, calibrated probabilities, `bundle["threshold"]` and
+`RuleSet.model_validate(bundle["rule_set"])` to `apply_policy`.
+
 ## Record runs in MLflow
 
 Set `MLFLOW_TRACKING_URI`, `MLFLOW_TRACKING_USERNAME` and `MLFLOW_TRACKING_PASSWORD` in `.env`

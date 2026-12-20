@@ -14,6 +14,7 @@ if [ "${1:-}" = "--all" ]; then
 else
   while IFS= read -r path; do
     case "$path" in
+      app/rules/*) api=true trainer=true ;;
       app/* | requirements.txt | tests/test_api.py | tests/test_rules.py) api=true ;;
       ml/* | requirements-ml.txt | tests/test_serving.py | tests/serving_fixtures.py) ml=true ;;
       tests/test_tracking.py | tests/test_investor.py) ml=true ;;

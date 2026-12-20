@@ -7,6 +7,7 @@ from tempfile import TemporaryDirectory
 import joblib
 import matplotlib.pyplot as plt
 
+from app.rules import load_rule_set
 from ml import tracking
 from ml.balancing import compare_balancing
 from ml.baseline import baseline
@@ -18,6 +19,7 @@ from ml.evaluate import evaluate
 from ml.export import export_results
 from ml.feature_engineering import check_features
 from ml.model_build import compare_models
+from ml.policy import summarize_policy
 from ml.split import prepare_loans, split_loans
 from ml.tuning import calibrate, tune
 
@@ -25,6 +27,7 @@ from ml.tuning import calibrate, tune
 def run(workbook=WORKBOOK, output=OUTPUT, trials=25, export_predictions=False, tags=None):
     if trials < 1:
         raise ValueError("trials must be positive")
+    rules = load_rule_set()
     if tracking.enabled():
         tracking.check_connection()
     output = Path(output).resolve()
@@ -44,12 +47,14 @@ def run(workbook=WORKBOOK, output=OUTPUT, trials=25, export_predictions=False, t
         winner, comparison = tune(pipelines, results, X_train, y_train, cv, trials, output)
         original, model, thresholds, costs = calibrate(pipelines[winner["Model"]], X_train, y_train, cv, output)
     report, evaluation, assessment, worst, probabilities = evaluate(
-        holdout, cleaned, original, model, winner, thresholds, output
+        holdout, cleaned, original, model, winner, thresholds, output, rules
     )
     tables = dict(model_comparison=comparison, evaluation=evaluation, validation_costs=costs)
+    tables["policy_summary"] = summarize_policy(assessment)
+    print(tables["policy_summary"])
     if export_predictions:
         tables.update(credit_risk_assessment=assessment, worst_errors=worst)
-    export_results(output, model, report, X_train, holdout, probabilities, tables)
+    export_results(output, model, report, X_train, holdout, probabilities, tables, rules)
     if tracking.enabled():
         report["mlflow_run_id"] = tracking.log_training(
             output, report, comparison, model, train, holdout, trials=trials, workbook=workbook, tags=tags
