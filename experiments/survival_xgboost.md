@@ -20,6 +20,8 @@ Mỗi tháng được chấm bằng model chỉ train trên thông tin đã bi�
 
 ## Kết quả
 
+> **"Pipeline main" trong hai bảng dưới là XGBoost không survival**, chạy bằng pipeline của nhóm. Đó không phải model nhóm đang chọn. Model nhóm chọn là Logistic Regression, được so ở phần [Ghép với model của nhóm](#ghép-với-model-của-nhóm).
+
 Trung bình theo tháng, AP càng cao càng tốt. "Đối chứng" dùng cùng cách mã hóa và 2 seed như các biến thể, nhưng vẫn chỉ học nhãn đủ 12 tháng. "Giá" là nhóm đặc trưng so lãi suất và số tiền vay với các khoản vay trước đó cùng quốc gia.
 
 ### Giai đoạn chọn phương pháp, 02–06/2025
@@ -65,28 +67,77 @@ KTC 95% lấy từ bootstrap 300 lần, so với pipeline main.
 - **Không so trực tiếp với số trong notebook.** Notebook train cả những nhãn mà vào ngày chấm điểm thực tế chưa biết, nên số của notebook cao hơn.
 - Model chưa được nối vào `ml.run`, API hay model đang chạy.
 
+## So với Cox
+
+`experiments/survival_benchmark.py` so với Cox trên cùng các khoản vay chưa đủ 12 tháng. C-index cho biết model có xếp đúng khoản vay vỡ nợ trước hay không. KTC 95% là mức chênh AP so với XGBoost survival, kiểm tra trên 07–10/2025:
+
+| Model | AP | KTC 95% | ROC-AUC | C-index |
+|---|---:|---:|---:|---:|
+| XGBoost survival | 0.1983 | - | 0.7138 | 0.7070 |
+| XGBoost với hàm mất mát Cox | 0.1949 | -0.007 đến +0.000 | 0.7101 | 0.7032 |
+| XGBoost với hàm mất mát Cox, đã dò tham số | 0.1988 | -0.006 đến +0.006 | 0.7107 | 0.7039 |
+| Cox tuyến tính | 0.1900 | -0.012 đến -0.005 | 0.6874 | 0.6810 |
+
+Cox tuyến tính dùng bản chỉ train trên khoản vay có rating, vì bản này tốt hơn trên 02–06/2025. Khoảng 20% ca vỡ nợ không có ngày, nên Cox được gán ngẫu nhiên một tháng theo phân phối của các ca có ngày.
+
+## Dò tham số XGBoost
+
+Thử ngẫu nhiên 60 cấu hình cùng cấu hình hiện tại, chọn theo AP trung bình trên 02–06/2025. Cấu hình hiện tại đứng hạng 7/61. Cấu hình tốt nhất: 250 cây, độ sâu 2, learning rate 0.1, `min_child_weight` 200, `reg_lambda` 10, `colsample_bytree` 0.4, chỉ train trên khoản vay có rating. KTC 95% là mức chênh AP so với bản hiện tại cùng loại.
+
+| Giai đoạn | Model | AP hiện tại | AP đã dò | KTC 95% | PD trung bình hiện tại / đã dò / thực tế |
+|---|---|---:|---:|---:|---:|
+| 02–06/2025 (chọn) | XGBoost survival | 0.1957 | 0.1988 | -0.001 đến +0.007 | 5.9% / 4.7% / 7.6% |
+| | Ghép với Logistic | 0.2014 | 0.2027 | -0.001 đến +0.004 | 6.8% / 6.0% / 7.6% |
+| 07–10/2025 (kiểm tra) | XGBoost survival | 0.1983 | 0.1991 | -0.006 đến +0.006 | 7.2% / 6.6% / 8.3% |
+| | Ghép với Logistic | 0.2042 | 0.2039 | -0.005 đến +0.003 | 7.9% / 7.6% / 8.3% |
+
+Giữ tham số cũ: ngay ở giai đoạn chọn, mức tăng đã nằm trong sai số và PD lệch xa thực tế hơn. Giai đoạn kiểm tra cũng không cho thấy cải thiện.
+
+## Ghép với model của nhóm
+
+Logistic được train như pipeline của nhóm: khoản vay từ 10/2023 đã đủ 12 tháng. Bản ghép lấy trung bình hai PD trên thang log-odds, với tỷ lệ 50/50 chọn trên 02–06/2025. KTC 95% là mức chênh AP so với Logistic.
+
+| Giai đoạn | Model | AP | KTC 95% | ROC-AUC | Hồ sơ cần xem để bắt 60% vỡ nợ | PD trung bình / thực tế |
+|---|---|---:|---:|---:|---:|---:|
+| 02–06/2025 (chọn) | Logistic của nhóm | 0.1937 | - | 0.7135 | 32.2% | 7.9% / 7.6% |
+| | XGBoost survival | 0.1957 | -0.003 đến +0.008 | 0.7282 | 30.2% | 5.9% / 7.6% |
+| | **Ghép** | **0.2014** | +0.004 đến +0.012 | 0.7282 | 30.1% | 6.8% / 7.6% |
+| 07–10/2025 (kiểm tra) | Logistic của nhóm | 0.1987 | - | 0.6942 | 34.5% | 9.0% / 8.3% |
+| | XGBoost survival | 0.1983 | -0.006 đến +0.005 | 0.7138 | 31.8% | 7.2% / 8.3% |
+| | **Ghép** | **0.2042** | +0.002 đến +0.009 | 0.7094 | 32.4% | 7.9% / 8.3% |
+
+- XGBoost survival một mình **không** hơn Logistic về AP. Hai model sai ở những chỗ khác nhau, nên bản ghép hơn Logistic ở cả hai giai đoạn.
+- Bản ghép thua Logistic ở 07/2025 (0.190 so với 0.201) và hơn ở ba tháng còn lại.
+- Logistic train thêm cả khoản vay trước 10/2023 đạt AP 0.2056 ở 07–10/2025, cao hơn bản ghép, nhưng chỉ ngang bằng ở 02–06/2025 (0.1936). Không chọn theo con số này vì nó đến từ giai đoạn kiểm tra.
+
+## Contrastive Learning
+
+Mục 8 của `experiments/deep_survival.ipynb` pretrain mạng nơ-ron bằng SCARF (không cần nhãn) rồi mới học survival. Cách pretrain được chọn trên 02–06/2025. Mỗi model chạy 5 seed ở 07–10/2025, KTC 95% so với Deep Survival:
+
+| Model | AP 02–06/2025 | AP 07–10/2025 | KTC 95% | ROC-AUC |
+|---|---:|---:|---:|---:|
+| Deep Survival | 0.1913 | 0.1927 | - | 0.7048 |
+| Contrastive + Deep Survival | 0.1922 | 0.1926 | -0.001 đến +0.001 | 0.7066 |
+| XGBoost survival | 0.1957 | 0.1983 | +0.001 đến +0.011 | 0.7138 |
+
+Contrastive không cải thiện AP, và cả hai mạng đều dưới XGBoost survival. Không đưa vào model lưu.
+
 ## Train và lưu model
 
-`experiments/survival_model.py` train bản "+ survival" trên mọi khoản vay tính đến ngày chốt dữ liệu 24/10/2026, rồi lưu vào `reports/survival_model/` (git bỏ qua thư mục này):
+`experiments/survival_model.py` chọn tỷ lệ ghép, train cả hai model trên mọi khoản vay tính đến ngày chốt dữ liệu 24/10/2026, rồi lưu vào `reports/survival_model/` (git bỏ qua thư mục này):
 
-- 434,369 khoản vay, 30,293 ca vỡ nợ. Trong đó 124,347 khoản chưa có nhãn 12 tháng, gồm 5,201 ca đã vỡ nợ mà pipeline hiện tại không dùng được.
-- `survival_credit_risk.joblib` gồm 2 model XGBoost, bộ hiệu chỉnh PD và các ngưỡng. `report.json` ghi số liệu.
-- Hiệu chỉnh và ngưỡng dùng điểm của 9 tháng 02–10/2025, mỗi tháng được chấm bằng model chưa thấy tháng đó.
+- XGBoost survival học từ 434,369 khoản vay, 30,293 ca vỡ nợ. Trong đó 124,347 khoản chưa có nhãn 12 tháng, gồm 5,201 ca đã vỡ nợ.
+- `survival_credit_risk.joblib` gồm hai model, tỷ lệ ghép và các ngưỡng. `report.json` ghi số liệu.
 
-Để kiểm tra bước hiệu chỉnh và ngưỡng, script chọn chúng trên 02–06/2025 rồi đo trên 07–10/2025 (59,859 khoản vay, 4,971 ca vỡ nợ):
-
-| | PD trung bình (thực tế 8.3%) | Brier |
-|---|---:|---:|
-| Chưa hiệu chỉnh | 7.2% | 0.0723 |
-| Đã hiệu chỉnh | 9.3% | 0.0727 |
+Ngưỡng chọn trên 02–06/2025, đo trên 07–10/2025 (59,859 khoản vay, 4,971 ca vỡ nợ):
 
 | Ngưỡng | Giá trị | Hồ sơ phải xem | Recall | Precision | Chi phí 5 × FN + FP |
 |---|---:|---:|---:|---:|---:|
 | Duyệt hết | - | 0% | 0% | - | 24,855 |
-| Chi phí thấp nhất (`cost_threshold`) | 0.160 | 15.9% | 38.4% | 20.1% | 22,887 |
-| Recall 60% (`threshold`) | 0.093 | 37.5% | 65.3% | 14.5% | 27,836 |
+| Chi phí thấp nhất (`cost_threshold`) | 0.140 | 14.4% | 37.0% | 21.3% | 22,470 |
+| Recall 60% (`threshold`) | 0.083 | 38.5% | 65.3% | 14.1% | 28,399 |
 
-Hiệu chỉnh chưa giúp trong lần kiểm tra này: độ lệch PD đổi theo thời gian, nên mức sửa học từ 02–06/2025 quá tay ở 07–10/2025. Ngưỡng chi phí vẫn giảm 7.9% chi phí so với duyệt hết. Bản lưu dùng bộ hiệu chỉnh của cả 9 tháng, và chưa có dữ liệu sau đó để kiểm tra nó.
+Bản lưu chọn lại ngưỡng trên cả 9 tháng, nên `cost_threshold` của nó là 0.16. Bước hiệu chỉnh PD đã bị bỏ: học từ 02–06/2025, nó đẩy PD trung bình ở 07–10/2025 từ 7.9% lên 9.1%, trong khi thực tế là 8.3%.
 
 ```powershell
 python -X utf8 -m experiments.survival_model
@@ -108,6 +159,13 @@ Cài `requirements-ml.txt`, đặt workbook Investor ở đường dẫn mặc �
 ```powershell
 python -X utf8 -m experiments.survival_xgboost
 python -m unittest tests.test_survival_experiment
+```
+
+So với Cox và dò tham số XGBoost (cần thêm `statsmodels`, chạy lâu):
+
+```powershell
+python -m pip install statsmodels==0.15.0
+python -X utf8 -m experiments.survival_benchmark
 ```
 
 Workbook đã dùng có 843,755 dòng, SHA-256 bắt đầu bằng `463277de`.

@@ -8,7 +8,8 @@ import unittest
 import numpy as np
 import pandas as pd
 
-from experiments.survival_model import calibrate, predict_pd, train_at
+from experiments.survival_benchmark import breslow_pd, concordance, keep, survival_times
+from experiments.survival_model import blend, predict_pd, train_at, train_logistic
 from experiments.survival_xgboost import PRIOR, build_features, censored_training_set, encode, predict
 from ml.feature_engineering import engineer
 
@@ -67,12 +68,41 @@ class SurvivalExperimentTests(unittest.TestCase):
         self.assertEqual(labels[young].sum(), loans["default_age"].iloc[rows][young].notna().sum())
         self.assertGreater(labels[young].sum(), 0)
 
-        scores = pd.DataFrame({"raw": predict(models, x), "risk": bad.astype(int)})
-        bundle = {"models": models, "columns": list(x.columns), "calibrator": calibrate(scores)}
+        logistic = train_logistic(snapshot, loans)
+        survival, team = predict(models, x), logistic.predict_proba(loans)[:, 1]
+        np.testing.assert_allclose(blend(survival, team, 1), survival, rtol=1e-5)
+        np.testing.assert_allclose(blend(survival, team, 0), team)
+        bundle = {"models": models, "logistic": logistic, "weight": 0.5, "columns": list(x.columns)}
         prob = predict_pd(bundle, loans)
-        self.assertAlmostEqual(prob.mean(), bad.mean(), places=2)
+        self.assertAlmostEqual(prob.mean(), bad.mean(), delta=0.02)
         # A single loan has only its own country column; the result must not depend on the batch.
         np.testing.assert_allclose(predict_pd(bundle, loans.iloc[[7]]), prob[[7]], rtol=1e-5)
+
+    def test_cox_targets_and_metrics(self):
+        #                good  month 4  no date  young good  young default, then one still ahead or unfinished
+        age = np.array([20, 20, 20, 6.5, 6.5, 6.5, 6.5])
+        risk = np.array([0, 1, 1, 0, 1, 1, 1])
+        default_age = np.array([np.nan, 3.2, np.nan, np.nan, 5.5, 9.0, 6.2])
+        rows, months, event = survival_times(age, risk, default_age)
+        self.assertEqual(rows.tolist(), list(range(7)))
+        self.assertEqual(months.tolist(), [12, 4, 4, 6, 6, 6, 6])
+        self.assertEqual(event.tolist(), [False, True, True, False, True, False, False])
+
+        x = pd.DataFrame({"rating": [0, np.nan, 1]})
+        for rated, window, expected in ((False, 24, [1, 1, 0]), (True, 36, [1, 0, 1])):
+            used = keep(np.arange(3), np.array([5, 20, 30]), x, {"rated": rated, "window": window})
+            self.assertEqual(used.dtype, bool)
+            self.assertEqual(used.astype(int).tolist(), expected)
+
+        rng = np.random.default_rng(0)
+        score = rng.normal(0, 1, 50_000)
+        time = rng.exponential(1 / (0.01 * np.exp(score)))
+        defaulted = time <= 12
+        pd12 = breslow_pd(score, np.where(defaulted, np.ceil(time), 12).astype(int), defaulted, score)
+        self.assertAlmostEqual(pd12.mean(), defaulted.mean(), places=2)
+        ages = np.where(defaulted, time, np.nan)
+        self.assertAlmostEqual(concordance(-time, defaulted.astype(int), ages), 1.0)
+        self.assertAlmostEqual(concordance(rng.normal(size=50_000), defaulted.astype(int), ages), 0.5, places=1)
 
 
 if __name__ == "__main__":

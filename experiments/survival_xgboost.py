@@ -92,8 +92,8 @@ def censored_training_set(age, risk, default_age):
     return rows, labels, PRIOR + np.log(revealed[rows])
 
 
-def fit(x, rows, labels, margin):
-    models = [XGBClassifier(n_jobs=2, eval_metric="logloss", random_state=seed, **PARAMS) for seed in (SEED, SEED + 1)]
+def fit(x, rows, labels, margin, params=PARAMS):
+    models = [XGBClassifier(n_jobs=2, eval_metric="logloss", random_state=seed, **params) for seed in (SEED, SEED + 1)]
     return [model.fit(x.iloc[rows], labels, base_margin=margin) for model in models]
 
 
@@ -125,7 +125,11 @@ def score_month(month, df, base, priced):
         "+ survival": fit_predict(base, *censored, future),
         "+ giá + survival": fit_predict(priced, *censored, future),
     }
-    actual = risk[future]
+    return evaluate(month, risk[future], probs)
+
+
+def evaluate(month, actual, probs, reference=MAIN):
+    """One row of metrics per model, with bootstrapped AP gains over the reference model."""
     rng = np.random.default_rng(SEED)
     samples = [rng.integers(0, len(actual), len(actual)) for _ in range(300)]
     boot = {name: np.array([average_precision_score(actual[s], p[s]) for s in samples]) for name, p in probs.items()}
@@ -143,15 +147,15 @@ def score_month(month, df, base, priced):
                 "Brier": brier_score_loss(actual, p),
                 "mean PD": p.mean(),
                 "observed": actual.mean(),
-                "boot": boot[name] - boot[MAIN],
+                "boot": boot[name] - boot[reference],
             }
         )
     return rows
 
 
-def summarize(rows, title):
+def summarize(rows, title, reference=MAIN):
     d = pd.DataFrame(rows)
-    main = d[d["model"] == MAIN].set_index("month")["AP"]
+    main = d[d["model"] == reference].set_index("month")["AP"]
     d["months better"] = d["AP"] > d["month"].map(main)
     table = d.drop(columns=["month", "boot", "months better"]).groupby("model", sort=False).mean()
     table["months better"] = d.groupby("model")["months better"].sum()
@@ -160,6 +164,7 @@ def summarize(rows, title):
     table["AP gain 95% CI"] = [f"{ranges[m][0]:+.3f} to {ranges[m][1]:+.3f}" for m in table.index]
     print(f"\n{title}\n{table.round(4).to_string()}")
     print(d.pivot(index="model", columns="month", values="AP").loc[table.index].round(4).to_string())
+    return table
 
 
 def main():
