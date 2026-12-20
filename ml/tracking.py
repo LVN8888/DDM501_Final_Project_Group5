@@ -18,6 +18,7 @@ REGISTERED_MODEL = "investor-credit-risk"
 TABLES = (
     "model_comparison",
     "evaluation",
+    "policy_summary",
     "validation_costs",
     "feature_importance",
     "training_numeric",

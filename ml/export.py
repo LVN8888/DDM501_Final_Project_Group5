@@ -11,9 +11,11 @@ import pandas as pd
 from sklearn.inspection import permutation_importance
 from sklearn.metrics import average_precision_score, brier_score_loss
 
+from app.rules import RULE_SET_FILE, RuleSet
 from ml.config import CATEGORICAL, LOAN_INPUTS, LOAN_TARGET, NUMERIC, SEED
 from ml.data import save_plot
 from ml.data_cleaning import clean
+from ml.policy import apply_policy
 
 
 def importance(calibrated_model, X_test, y_test, output):
@@ -82,7 +84,7 @@ def monitoring_baseline(X_train, probabilities, cost_threshold):
     )
 
 
-def export_results(output, model, report, X_train, holdout, probabilities, tables):
+def export_results(output, model, report, X_train, holdout, probabilities, tables, rules):
     X_test = holdout[LOAN_INPUTS]
     tables["feature_importance"] = importance(model, X_test, holdout["risk"].to_numpy(), output)
     summary, mix = input_profile(X_train)
@@ -91,11 +93,14 @@ def export_results(output, model, report, X_train, holdout, probabilities, table
     for name, table in tables.items():
         table.to_csv(output / f"{name}.csv", index=False)
     packages = ["numpy", "pandas", "scikit-learn", "imbalanced-learn", "scipy", "xgboost", "joblib", "matplotlib"]
+    packages.append("pydantic")
+    (output / "rule_set.json").write_text(rules.model_dump_json(indent=2), encoding="utf-8")
     (output / "requirements.txt").write_text("\n".join(f"{pkg}=={version(pkg)}" for pkg in packages))
     path = output / "investor_credit_risk.joblib"
     joblib.dump(
         dict(
             model=model,
+            rule_set=rules.model_dump(),
             previous_threshold=report["previous_threshold"],
             f1_threshold=report["f1_threshold"],
             f2_threshold=report["f2_threshold"],
@@ -113,14 +118,23 @@ def export_results(output, model, report, X_train, holdout, probabilities, table
         path,
     )
     restored = joblib.load(path)
-    np.testing.assert_allclose(restored["model"].predict_proba(X_test.head())[:, 1], probabilities[:5])
+    sample = X_test.head()
+    scores = restored["model"].predict_proba(sample)[:, 1]
+    np.testing.assert_allclose(scores, probabilities[:5])
+    pd.testing.assert_frame_equal(
+        apply_policy(sample, scores, restored["threshold"], RuleSet.model_validate(restored["rule_set"])),
+        apply_policy(sample, probabilities[:5], report["threshold"], rules),
+    )
     # Explicit file list keeps previous row-level exports out of subsequent archives.
     with ZipFile(output.parent / (output.name + ".zip"), "w", ZIP_DEFLATED) as archive:
         for name in [*tables, "training_numeric", "training_categories"]:
             archive.write(output / f"{name}.csv", f"{name}.csv")
         archive.write(path, path.name)
         archive.write(output / "requirements.txt", "requirements.txt")
+        archive.write(output / "rule_set.json", "rule_set.json")
+        archive.write(RULE_SET_FILE.with_name("__init__.py"), "app/rules/__init__.py")
         for module in [
+            "policy",
             "__init__",
             "config",
             "data",
