@@ -5,7 +5,7 @@ import numpy as np
 import pandas as pd
 from sklearn.base import clone
 from sklearn.linear_model import LogisticRegression
-from sklearn.metrics import precision_recall_curve
+from sklearn.metrics import confusion_matrix, fbeta_score, precision_recall_curve, precision_score, recall_score
 from sklearn.model_selection import RandomizedSearchCV
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import FunctionTransformer
@@ -115,21 +115,19 @@ def select_thresholds(y_val, validation_prob, output):
     )
     rows = []
     for t in np.arange(0, 101) / 100:
-        pred = validation_prob >= t
-        fn = int(np.sum((y_val == 1) & ~pred))
-        fp = int(np.sum((y_val == 0) & pred))
-        tp = int(y_val.sum()) - fn
+        pred = (validation_prob >= t).astype(int)
+        tn, fp, fn, tp = confusion_matrix(y_val, pred, labels=[0, 1]).ravel()
         rows.append(
             dict(
                 threshold=t,
-                precision=tp / (tp + fp) if tp + fp else np.nan,
-                recall=tp / (tp + fn),
-                f2=5 * tp / (5 * tp + 4 * fn + fp),
-                flagged=tp + fp,
-                caught=tp,
-                cost=5 * fn + fp,
-                missed=fn,
-                false_alarms=fp,
+                precision=precision_score(y_val, pred, zero_division=np.nan),
+                recall=recall_score(y_val, pred, zero_division=0),
+                f2=fbeta_score(y_val, pred, beta=2, zero_division=0),
+                flagged=int(tp + fp),
+                caught=int(tp),
+                cost=int(5 * fn + fp),
+                missed=int(fn),
+                false_alarms=int(fp),
             )
         )
     threshold_df = pd.DataFrame(rows).sort_values(["cost", "threshold"], ignore_index=True)

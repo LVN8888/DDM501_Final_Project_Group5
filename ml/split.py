@@ -1,6 +1,7 @@
 """Step 3 · Reserve the newest loans."""
 
 import pandas as pd
+from sklearn.model_selection import train_test_split
 
 from ml.config import DATE, LOAN_TARGET, START
 from ml.data import select_fields
@@ -38,11 +39,11 @@ def _boundary(eligible):
 
 
 def split_loans(eligible):
-    boundary = _boundary(eligible)
-    train = eligible.iloc[:boundary].reset_index(drop=True)
-    holdout = eligible.iloc[boundary:].reset_index(drop=True)
-    if not boundary or not eligible[DATE].is_monotonic_increasing:
+    if len(eligible) < 2 or not eligible[DATE].is_monotonic_increasing:
         raise ValueError("Expected at least two loans in issue date order")
+    train, holdout = train_test_split(eligible, test_size=0.2, shuffle=False)
+    train = train.reset_index(drop=True)
+    holdout = holdout.reset_index(drop=True)
     print("Eligible / training / test", len(eligible), len(train), len(holdout))
     for part in (train, holdout):
         print(part[DATE].min(), part[DATE].max())

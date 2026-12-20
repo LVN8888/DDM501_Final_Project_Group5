@@ -13,8 +13,8 @@ def explore(X_train, y_train, output):
     loans[CATEGORICAL] = loans[CATEGORICAL].fillna("Unknown")
     loans[NUMERIC] = loans[NUMERIC].apply(pd.to_numeric, errors="raise")
 
-    counts = loans["risk"].value_counts().reindex([0, 1], fill_value=0)
-    bars = plt.bar(LABELS, counts.to_numpy(), color=["#167b78", "#c45532"])
+    counts = np.bincount(y_train, minlength=2)
+    bars = plt.bar(LABELS, counts, color=["#167b78", "#c45532"])
     plt.bar_label(bars, fmt="{:,.0f}")
     plt.ylabel("Loans")
     plt.margins(y=0.15)
