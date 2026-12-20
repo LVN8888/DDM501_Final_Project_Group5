@@ -8,7 +8,7 @@ from sklearn.impute import SimpleImputer
 from sklearn.metrics import roc_auc_score
 from sklearn.model_selection import TimeSeriesSplit
 from sklearn.pipeline import make_pipeline
-from sklearn.preprocessing import FunctionTransformer, OneHotEncoder, OrdinalEncoder, StandardScaler
+from sklearn.preprocessing import FunctionTransformer, OneHotEncoder, OrdinalEncoder, StandardScaler, TargetEncoder
 
 from ml.config import CATEGORICAL, KNN_DONORS, SEED
 from ml.data_cleaning import RATINGS, FoldKNNImputer, clean
@@ -16,17 +16,25 @@ from ml.data_cleaning import RATINGS, FoldKNNImputer, clean
 
 def engineer(x):
     x = clean(x)
-    amount, term, income = x.issued_amount, x.initial_loan_duration, x.combined_income
-    monthly = x.initial_interest_rate / 12
-    payment = amount * monthly / (1 - (1 + monthly) ** (-term)).replace(0, np.nan)
-    payment = payment.where(monthly != 0, amount / term)
-    denom = income.where(income > 0)
+    amount = x.issued_amount.to_numpy(dtype=float)
+    term = x.initial_loan_duration.to_numpy(dtype=float)
+    income = x.combined_income.to_numpy(dtype=float)
+    monthly = x.initial_interest_rate.to_numpy(dtype=float) / 12.0
+    factor = 1.0 - (1.0 + monthly) ** (-term)
+    amortized = np.divide(
+        amount * monthly,
+        factor,
+        out=np.full(len(x), np.nan),
+        where=np.isfinite(factor) & (factor != 0),
+    )
+    payment = np.where(monthly != 0, amortized, amount / term)
+    valid_income = income > 0
     return x.assign(
         log_amount=np.log1p(amount),
         log_income=np.log1p(income),
-        income_missing=income.isna().astype(float),
-        amount_to_income=amount / denom,
-        payment_to_income=payment / denom,
+        income_missing=np.isnan(income).astype(float),
+        amount_to_income=np.divide(amount, income, out=np.full(len(x), np.nan), where=valid_income),
+        payment_to_income=np.divide(payment, income, out=np.full(len(x), np.nan), where=valid_income),
         issue_month=pd.to_datetime(x.loan_issued_at).dt.month,
     )
 
@@ -51,16 +59,17 @@ def check_features(X_train, y_train):
     for col in num + CATEGORICAL:
         v = engineered[col]
         if col in CATEGORICAL:
-            groups = v.fillna("Unknown")
-            rates = pd.Series(y_train[early]).groupby(groups.iloc[early]).mean()
-            score = groups.iloc[later].map(rates).fillna(y_train[early].mean())
+            groups = v.fillna("Unknown").to_frame()
+            encoder = TargetEncoder(smooth=0.0, target_type="binary").fit(groups.iloc[early], y_train[early])
+            score = encoder.transform(groups.iloc[later]).ravel()
         else:
             score = v.iloc[later].fillna(v.iloc[early].median())
         auc = roc_auc_score(y_train[later], score)
         signals[col] = max(auc, 1 - auc)
     print(pd.Series(signals, name="Single-feature ROC-AUC").sort_values(ascending=False))
-    corr = engineered[num].corr().abs()
-    pairs = [(a, b) for i, a in enumerate(num) for b in num[:i] if corr.loc[a, b] > 0.95]
+    corr = engineered[num].corr().abs().to_numpy()
+    rows_idx, cols_idx = np.where(np.tril(corr, k=-1) > 0.95)
+    pairs = [(num[i], num[j]) for i, j in zip(rows_idx, cols_idx, strict=True)]
     print("Review correlations above 0.95", pairs)
     if max(signals.values()) > 0.95:
         raise ValueError("Verify issue-time availability of the strongest predictor.")

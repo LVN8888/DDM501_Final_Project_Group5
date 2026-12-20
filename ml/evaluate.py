@@ -5,6 +5,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 from sklearn.calibration import CalibrationDisplay
+from sklearn.frozen import FrozenEstimator
 from sklearn.metrics import (
     ConfusionMatrixDisplay,
     PrecisionRecallDisplay,
@@ -20,6 +21,7 @@ from sklearn.metrics import (
     recall_score,
     roc_auc_score,
 )
+from sklearn.model_selection import FixedThresholdClassifier
 
 from ml.config import LABELS, LOAN_INPUTS
 from ml.data import save_plot
@@ -49,7 +51,12 @@ def evaluate(holdout, cleaned, best_model, calibrated_model, winner, thresholds,
         "Maximum F2": ("f2_prediction", thresholds["f2_threshold"]),
         "Calibrated cost": ("cost_prediction", thresholds["cost_threshold"]),
     }
-    predictions = {column: (calibrated_prob >= cutoff).astype(int) for column, cutoff in cutoffs.values()}
+    def with_threshold(cutoff):
+        return FixedThresholdClassifier(
+            FrozenEstimator(calibrated_model), threshold=cutoff, response_method="predict_proba"
+        ).fit(X_test.iloc[:2], np.array([0, 1]))
+
+    predictions = {column: with_threshold(cutoff).predict(X_test) for column, cutoff in cutoffs.values()}
     y_pred = predictions["predicted_risk"]
     print(classification_report(y_test, y_pred, target_names=labels, zero_division=0))
 
