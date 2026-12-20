@@ -32,14 +32,15 @@ class FoldKNNImputer(TransformerMixin, BaseEstimator):
 RATINGS = ["AA", "A", "B", "C", "D", "E", "F", "G", "HR"]
 
 
-def clean(x):
+def clean(x, min_income=MIN_INCOME):
+    """Typed inputs with impossible values as missing. ``min_income=0`` reproduces bundles before RB-2.1."""
     x = x.copy()
     for c in ["issued_amount", "initial_loan_duration", "combined_income", "initial_interest_rate"]:
         x[c] = pd.to_numeric(x[c], errors="raise").astype(float).replace([np.inf, -np.inf], np.nan)
     for c in ["issued_amount", "initial_loan_duration"]:
         x[c] = x[c].where(x[c] > 0)
     # Below 1 EUR means "not declared" (82 training loans with 0 default at 11%, not 8%): count it as missing.
-    x["combined_income"] = x.combined_income.where(x.combined_income >= MIN_INCOME)
+    x["combined_income"] = x.combined_income.where(x.combined_income >= min_income)
     for c in ["customer_risk_rating", "country"]:
         v = x[c].astype("string").str.strip().str.upper()
         valid = v.isin(RATINGS) if c == "customer_risk_rating" else ~v.isin(["", "NULL", "UNKNOWN"])
