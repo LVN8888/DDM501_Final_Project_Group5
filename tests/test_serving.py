@@ -43,14 +43,14 @@ class ServingTests(unittest.TestCase):
         status, info = asyncio.run(request("GET", "/model/info"))
         self.assertEqual((status, info), (200, {"ready": True, "name": "Logistic SMOTENC", "version": VERSION}))
 
-    def test_applicant_is_scored_with_the_cost_threshold(self):
-        self.serve(probability=0.1)
+    def test_applicant_is_scored_with_the_screening_threshold(self):
+        self.serve(probability=0.2)  # below threshold (0.25) even though at cost_threshold (0.2)
         status, body = self.predict()
         self.assertEqual(status, 200)
         self.assertEqual(
             body,
             {
-                "probability": 0.1,
+                "probability": 0.2,
                 "model_version": VERSION,
                 "decision": "approve",
                 "reason_codes": [],
@@ -58,7 +58,7 @@ class ServingTests(unittest.TestCase):
                 "rule_set_version": "RB-2.0",
             },
         )
-        self.serve(probability=0.2)  # cost_threshold is 0.2: at the threshold the loan is rejected
+        self.serve(probability=0.25)  # threshold is 0.25: at the threshold the loan is rejected
         self.assertEqual(self.predict()[1]["decision"], "reject")
 
     def test_the_model_gets_one_typed_row(self):
@@ -133,7 +133,7 @@ class ServingTests(unittest.TestCase):
         model = self.serve()
         baseline = baseline_for(model)
         self.assertEqual(baseline.model_version, VERSION)
-        self.assertEqual(baseline.decision_threshold, 0.2)
+        self.assertEqual(baseline.decision_threshold, 0.25)
         self.assertEqual(baseline.approval_rate, 0.7)
         self.assertEqual(baseline.numeric_features["issued_amount"].stddev, 1000.0)
 

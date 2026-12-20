@@ -103,11 +103,11 @@ class LoanTests(unittest.TestCase):
             )
             self.assertTrue(all(stats["stddev"] > 0 for stats in baseline.values()))
             self.assertAlmostEqual(
-                bundle["monitoring"]["approval_rate"], float(np.mean(scores < bundle["cost_threshold"]))
+                bundle["monitoring"]["approval_rate"], float(np.mean(scores < bundle["threshold"]))
             )
             self.assertEqual(report["stages"]["F1"]["rows"], len(test))
             comparison = pd.read_csv(output / "model_comparison.csv")
-            self.assertEqual(len(comparison), 12)
+            self.assertEqual(len(comparison), 13)
             self.assertIn(report["selected_model"], comparison["Model"].values)
             self.assertNotIn("One-Class SVM", comparison["Model"].values)
             self.assertFalse((output / "one_class_folds.csv").exists())

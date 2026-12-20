@@ -122,7 +122,7 @@ class TrainedModel:
         bundle = joblib.load(model_dir / BUNDLE_FILE)
         self.version: str = self.manifest["model_version"]
         self.name: str = bundle.get("name", "investor-credit-risk")
-        self.threshold: float = float(bundle["cost_threshold"])
+        self.threshold: float = float(bundle["threshold"])
         self.input_columns: list[str] = list(bundle["features"])
         self.levels: dict[str, list[str]] = bundle.get("levels") or {}
         self.monitoring: dict | None = bundle.get("monitoring")
