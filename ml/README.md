@@ -77,8 +77,11 @@ the frozen rules on the newest 20% of loans. F2 equals
 missed defaults and FP counts false alarms.
 
 A missed default costs about three false alarms: in the cash flows of the closed 2016-2020 loans a default
-approved loses about 1,150 EUR and a good loan approved earns about 400 EUR. `evaluation.csv` reports the
-cost (`3 × FN + FP`) and that EUR result (`eur`) for every rule.
+approved loses about 1,150 EUR and a good loan approved earns about 400 EUR, a ratio of 2.8. The 5:1 used
+before came from the German Credit cost matrix. A loan is worth approving while its default probability is
+below 1 / (1 + ratio), 25% at 3:1 against 17% at 5:1. The calculation, its variants and the rules compared
+are in [experiments/cost_ratio.md](../experiments/cost_ratio.md). `evaluation.csv` reports the cost
+(`3 × FN + FP`) and that EUR result (`eur`) for every rule.
 
 The holdout trains on loans up to the day before its first loan, while a live model's newest outcome is a
 year old. `gap_evaluation.csv` refits the selected pipeline on the loans issued at least 12 months before the
