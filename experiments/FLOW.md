@@ -69,6 +69,8 @@ Vì sao làm từng thí nghiệm:
 
 ## 5. Kết quả
 
+> Bản survival của Tuấn, so sau đó ở phần 11, tốt hơn bản ghép này.
+
 - Bản ghép lấy trung bình hai model theo tỷ lệ 50/50. So với Logistic, AP ở 07–10/2025 tăng +0.002 đến +0.009 (KTC 95%).
 - Để bắt 60% số ca vỡ nợ cần xem 32.4% hồ sơ, thay vì 34.5% với Logistic.
 - Nếu bỏ sót một ca vỡ nợ tốn gấp 5 lần báo nhầm, chi phí giảm 9.6% so với duyệt hết.
@@ -102,7 +104,9 @@ Vẫn chọn theo 02–06/2025. Bản ghép hiện tại đạt 0.2014 và 0.204
 | Cách | AP 02–06/2025 | AP 07–10/2025 |
 |---|---:|---:|
 | Bản ghép, nước mới chấm bằng model không dùng cột quốc gia | 0.2019 | 0.2010 |
-| Logistic + CatBoost survival | 0.2010 | 0.2092 |
+| Logistic 50% + XGBoost survival 25% + CatBoost survival 25% | 0.2016 | 0.2074 |
+| Ba model trên, chia đều | 0.2013 | 0.2075 |
+| Logistic + CatBoost survival | 0.2010 | 0.2087 |
 | Bản ghép + lịch sử vay của cùng một người | 0.2009 | 0.2051 |
 | XGBoost survival, ưu tiên dữ liệu mới | 0.1959 | 0.1979 |
 | Logistic phi tuyến + survival | 0.1912 | 0.2103 |
@@ -111,18 +115,107 @@ Vẫn chọn theo 02–06/2025. Bản ghép hiện tại đạt 0.2014 và 0.204
 
 Không cách nào hơn rõ bản ghép ở giai đoạn chọn. Vài cách cao hơn ở 07–10/2025, nhưng chọn theo cột đó là nhìn trước đáp án. Cách dùng riêng cho nước mới nhích 0.0005 ở giai đoạn chọn rồi giảm ở giai đoạn kiểm tra, nên không dùng.
 
-Các số ở phần 6 và 7 được tính bằng script tạm, chưa có trong repo.
+**Ghép ba model:** tỷ lệ 50/25/25 cao nhất trong 16 tỷ lệ ở giai đoạn chọn, nhưng chỉ hơn bản ghép hiện tại 0.0002 (KTC 95%: -0.001 đến +0.001). Ở 07–10/2025 nó hơn 0.003 (+0.001 đến +0.005). Vì chưa hơn rõ ở giai đoạn chọn nên giữ bản ghép hai model. Nếu có đáp án của khoản vay từ 11/2025, nên so lại đúng tỷ lệ 50/25/25 này.
 
-## 8. Giới hạn
+Các số có CatBoost đến từ `survival_catboost.py`. Các số khác ở phần 6 và 7 được tính bằng script tạm, chưa có trong repo.
 
+## 8. Forecasting: dự báo tỷ lệ vỡ nợ tháng tới
+
+**Vì sao thử:** model trả lời "ai rủi ro hơn ai", còn dự báo chuỗi thời gian trả lời "tháng tới bao nhiêu % sẽ vỡ nợ". Bản ghép đoán trung bình 6.8% ở 02–06/2025, trong khi thực tế là 7.6%, nên dự báo có thể kéo xác suất về đúng mức.
+
+**Cách làm:** mỗi tháng chỉ dùng các tháng cho vay đã đủ 12 tháng, nên phải dự báo trước 13 tháng. So ARIMA, san bằng mũ và trung bình trượt, rồi dịch PD của bản ghép theo dự báo. Dịch chung không đổi thứ hạng hồ sơ. Dịch riêng từng nước thì có.
+
+| Cách | AP 02–06 | Sai số PD 02–06 | AP 07–10 | Sai số PD 07–10 |
+|---|---:|---:|---:|---:|
+| Bản ghép, không chỉnh | 0.2014 | 1.03 | 0.2042 | **0.36** |
+| Dự báo chung, ARIMA(0,1,1) | 0.2014 | 0.73 | 0.2042 | 0.95 |
+| Dự báo từng nước, trung bình 3 tháng | 0.1985 | 0.82 | 0.2052 | 0.73 |
+| *Biết trước tỷ lệ thật, chung* | *0.2014* | *0* | *0.2042* | *0* |
+| *Biết trước tỷ lệ thật, từng nước* | *0.2136* | *0* | *0.2168* | *0* |
+
+Sai số PD là chênh lệch trung bình giữa PD trung bình và tỷ lệ vỡ nợ thật mỗi tháng, tính bằng điểm phần trăm. ARIMA(0,1,1) được chọn vì sai số thấp nhất trên 02/2024–06/2025, ngang với cách lấy luôn tháng gần nhất (cùng 2.27).
+
+**Kết luận: không dùng.**
+
+- Dự báo chung giúp ở giai đoạn chọn nhưng làm sai số PD tăng gần gấp ba ở giai đoạn kiểm tra.
+- Dự báo phải nhìn trước 13 tháng trong khi khách hàng thay đổi nhanh, nên luôn đi sau thực tế.
+- Nếu biết trước tỷ lệ thật của từng nước, AP tăng khoảng 0.012. Đây là giới hạn trên, không đạt được trong thực tế, vì nước cần dự báo nhất (nước mới như Đan Mạch) lại chưa có lịch sử.
+
+## 9. Mốc 12 tháng có đủ không?
+
+**Vì sao thử:** nhiều khoản vay vỡ nợ sau năm đầu. Với khoản vay quý 3/2024, tỷ lệ vỡ nợ là 8.7% trong 12 tháng và khoảng 17% trong 24 tháng. Có thể model nên học thẳng mốc dài hơn.
+
+**Cách làm:** tự tính nhãn 18 và 24 tháng từ `months_in_default`, rồi chấm mọi model trên nhãn dài đó. Mỗi mốc dùng 6 tháng cho vay gần nhất đã đủ tuổi.
+
+| Model | AP mốc 18 tháng (10/2024–03/2025) | AP mốc 24 tháng (04–09/2024) |
+|---|---:|---:|
+| **Survival học mốc 12 tháng** | **0.2412** | **0.2482** |
+| Survival học thẳng mốc dài | 0.2292 | 0.2263 |
+| Không survival, học thẳng mốc dài | 0.1781 | 0.2224 |
+
+**Kết luận: giữ mốc 12 tháng.** Model 12 tháng xếp hạng tốt hơn ở cả 12 tháng được chấm, kể cả khi đáp án là vỡ nợ trong 18 hay 24 tháng. Lý do có thể là mốc dài phải học từ khoản vay cũ hơn, khi chưa có rating và khách hàng đã khác.
+
+- Xác suất model đưa ra chỉ đúng cho 12 tháng. Rủi ro cả đời khoản vay cao hơn nhiều.
+- Phép thử dùng XGBoost survival, không phải bản ghép, vì Logistic của nhóm chưa có dữ liệu đủ 12 tháng ở phần lớn các tháng này.
+- Với các khoản vay được chấm, 0.4–0.9% vỡ nợ sau 12 tháng mà không có ngày. Chúng được tính là không vỡ nợ ở mốc dài. Khi chấm, tính ngược lại cũng không đổi kết luận (script tạm, chưa có trong repo).
+
+## 10. Xếp hạng theo số tiền có thể mất
+
+**Vì sao thử:** AP coi khoản vay 500 € và 5.000 € vỡ nợ là như nhau, còn người cho vay thì mất số tiền rất khác nhau.
+
+**Cách làm:** số tiền mất là phần gốc chưa trả của khoản vay vỡ nợ trong 12 tháng. Giữ nguyên PD của bản ghép, chỉ đổi cách xếp hạng. Cách xếp hạng được chọn trên 02–06/2025 theo số tiền mất bắt được khi xem 30% hồ sơ. Bảng dưới là kết quả ở 07–10/2025, giai đoạn 02–06/2025 cho cùng kết luận.
+
+| Xếp hạng theo | Xem 30% hồ sơ: tiền mất bắt được | Xem 30% hồ sơ: số ca vỡ nợ bắt được | Chặn 30% tiền cho vay: tiền mất tránh được |
+|---|---:|---:|---:|
+| PD (hiện tại) | 69.0% | **57.5%** | **52.0%** |
+| **PD × số tiền** | **85.8%** | 49.0% | 36.6% |
+| PD × số tiền × tỷ lệ mất | 85.8% | 49.0% | 36.5% |
+| Chỉ số tiền vay | 80.1% | 35.7% | 27.0% |
+
+**Kết luận: dùng mỗi cách cho một việc.**
+
+- **Chọn hồ sơ để người duyệt xem:** dùng PD × số tiền. Cùng số hồ sơ, nó bắt thêm 17 điểm phần trăm tiền mất (KTC 95%: +14 đến +19).
+- **Từ chối khoản vay:** giữ PD. PD × số tiền chặn chủ yếu khoản vay lớn. Nếu chặn cùng số tiền cho vay, nó tránh được ít hơn 15 điểm (KTC 95%: -18 đến -12).
+- Phần lớn mức tăng đến từ số tiền vay: chỉ xếp theo số tiền đã bắt được 80%. PD thêm khoảng 6 điểm.
+- Tỷ lệ mất theo kỳ hạn không giúp thêm, nên bỏ.
+
+**Lưu ý:** tiền mất tính đến ngày chốt dữ liệu, nên có thể giảm nếu khách trả tiếp. Tiền thu từ bán nợ không có trong dữ liệu. Tổng tiền mất dự kiến thấp hơn thực tế (7.5 so với 9.8 triệu € ở 07–10/2025), nên chỉ dùng để xếp hạng, không dùng để trích lập dự phòng.
+
+## 11. So với bản survival của Tuấn
+
+Tuấn làm survival theo cách khác (nhánh `tuanth1/survival-challenger`, commit `f8a85fc`): hồi quy logistic theo từng tháng tuổi của khoản vay, với hai cách kết thúc là vỡ nợ hoặc trả hết nợ sớm.
+
+**Cách so:** mọi model chấm cùng khoản vay và chỉ dùng thông tin biết được lúc chấm. Cột cuối là tập holdout của Tuấn (24/06–23/10/2025), train một lần tính đến 24/06/2025, AP tính trên cả tập. Trên tập này, bản của Tuấn cho đúng 0.2166 như Tuấn công bố.
+
+| Model | AP 02–06/2025 | AP 07–10/2025 | AP holdout của Tuấn |
+|---|---:|---:|---:|
+| XGBoost survival | 0.1957 | 0.1983 | 0.1876 |
+| Bản ghép ở phần 5 | 0.2014 | 0.2042 | 0.1985 |
+| Logistic với feature mới của PR #35 | 0.1995 | 0.2096 | 0.2084 |
+| Bản ghép, dùng Logistic của PR #35 | 0.2037 | 0.2081 | 0.2034 |
+| **Bản của Tuấn** | **0.2094** | **0.2137** | **0.2166** |
+| Trung bình XGBoost survival và bản của Tuấn | 0.2087 | 0.2097 | 0.2084 |
+
+**Kết luận: bản của Tuấn tốt hơn bản ghép.** Nó hơn +0.003 đến +0.012 ở 02–06/2025 và +0.006 đến +0.014 ở 07–10/2025 (KTC 95%), thắng 7 trên 9 tháng. Ghép thêm XGBoost survival không giúp.
+
+- **Chủ yếu nhờ Đan Mạch.** Trên holdout, 31% khoản vay Đan Mạch vỡ nợ. Bản của Tuấn đoán 28%, bản ghép đoán 13%. Không tính Đan Mạch, AP là 0.185 và 0.181; bản ghép dùng Logistic của PR #35 đạt 0.187.
+- Bản của Tuấn còn tính việc trả nợ sớm và dùng feature mới. Chưa tách riêng đóng góp của từng phần.
+- Bản của Tuấn tự điền ngày cho khoảng 10% ca vỡ nợ thiếu ngày. Khi chặn các ca này đến hết 12 tháng, AP là 0.2082, 0.2140 và 0.2163, nên lợi thế không đến từ việc biết trước kết quả.
+- Hai cách làm khác nhau cùng cho thấy học từ khoản vay chưa đủ 12 tháng giúp model tốt hơn.
+
+Chưa so chi phí theo ngưỡng duyệt. Các số ở phần này được tính bằng script tạm, chưa có trong repo.
+
+## 12. Giới hạn
+
+- Bản ghép và model đã lưu dùng feature của `main` trước PR #35. Sau khi gộp PR #35 phải train lại, nếu không các cột bị bỏ sẽ được điền bằng 0 và PD sai mà không báo lỗi.
 - Mức tăng nhỏ. Dữ liệu chỉ có 7 cột đầu vào, không có lịch sử tín dụng.
 - Bản ghép thua Logistic ở 07/2025 và hơn ở ba tháng còn lại.
 - 07–10/2025 đã được xem nhiều lần, nên không còn là kiểm tra độc lập hoàn toàn.
-- Model ghép chưa được nối vào API.
+- Model ghép có đường dẫn riêng `/survival/predict` trong API. Model chính của nhóm ở `/predict` không đổi. File model chưa được đưa lên server.
 - Model đoán kém ở nước mới mở. Nên chuyển hồ sơ của nước đó sang người duyệt đến khi có đủ dữ liệu.
-- Chưa thử Forecasting. Muốn tăng nhiều hơn thì cần thêm dữ liệu, như lịch sử tín dụng, nghề nghiệp và các khoản nợ khác.
+- Muốn tăng nhiều hơn thì cần thêm dữ liệu, như lịch sử tín dụng, nghề nghiệp và các khoản nợ khác.
 
-## 9. Chạy lại
+## 13. Chạy lại
 
 Đặt workbook vào `data/loan_dataset_investor.xlsx`, rồi chạy từ thư mục gốc repo:
 
@@ -131,6 +224,10 @@ python -m pip install -r requirements-ml.txt statsmodels==0.15.0
 python -X utf8 -m experiments.survival_xgboost    # XGBoost survival
 python -X utf8 -m experiments.survival_benchmark  # Cox và dò tham số, chạy lâu
 python -X utf8 -m experiments.survival_model      # ghép với Logistic và lưu model
+python -X utf8 -m experiments.survival_forecast   # dự báo tỷ lệ vỡ nợ, khoảng 1 phút
+python -X utf8 -m experiments.survival_horizon    # so mốc 12, 18 và 24 tháng, khoảng 3 phút
+python -X utf8 -m experiments.survival_catboost   # ghép thêm CatBoost survival, khoảng 20 phút
+python -X utf8 -m experiments.survival_expected_loss  # xếp hạng theo số tiền có thể mất, khoảng 2 phút
 ```
 
 Deep Survival và Contrastive Learning nằm trong [deep_survival.ipynb](deep_survival.ipynb), nên chạy trên Google Colab. Model và bảng kết quả lưu vào `reports/`, thư mục này không lên git.
