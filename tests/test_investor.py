@@ -7,15 +7,18 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
+from zipfile import ZipFile
 
 import joblib
 import numpy as np
 import pandas as pd
 from threadpoolctl import threadpool_limits
 
+from app.rules import RuleSet, load_rule_set
 from ml.config import LOAN_INPUTS, LOAN_TARGET
 from ml.data_cleaning import prepare_loans
 from ml.evaluate import load_model
+from ml.policy import apply_policy
 from ml.run import run
 from ml.split import split_loans
 
@@ -40,6 +43,25 @@ def loans():
 
 
 class LoanTests(unittest.TestCase):
+    def test_policy(self):
+        rules = RuleSet(version="test", max_auto_amount=500, max_auto_term_months=12, high_risk_ratings=["D"])
+        raw = pd.DataFrame(
+            dict(
+                issued_amount=[500, 500, 501, 500],
+                initial_loan_duration=[12, 12, 13, 12],
+                customer_risk_rating=["A", "A", " d ", None],
+                combined_income=[100, 100, np.nan, 100],
+            ),
+            index=[4, 2, 1, 3],
+        )
+        result = apply_policy(raw, [0.1, 0.2, 0.9, 0.1], 0.2, rules)
+        self.assertEqual(result.decision.tolist(), ["approve", "reject", "refer", "approve"])
+        self.assertEqual(
+            result.loc[1, "reason_codes"], "HIGH_LOAN_AMOUNT|LONG_TERM_LOAN|HIGH_RISK_RATING|INCOME_UNKNOWN"
+        )
+        self.assertEqual(result.loc[3, "rules_not_evaluated"], "HIGH_RISK_RATING")
+        self.assertTrue(result.rule_set_version.eq("test").all())
+
     def test_cohort(self):
         raw = loans()
         raw.loc[0, "loan_issued_at"] = pd.Timestamp("2023-09-30")
@@ -58,7 +80,8 @@ class LoanTests(unittest.TestCase):
             patch("ml.run.load_loans", return_value=raw),
             threadpool_limits(1),
         ):
-            output = Path(directory)
+            output = Path(directory) / "results"
+            output.mkdir()
             report = run(output=output, trials=1)
             bundle = joblib.load(output / "investor_credit_risk.joblib")
             self.assertEqual(bundle["threshold"], report["threshold"])
@@ -84,10 +107,19 @@ class LoanTests(unittest.TestCase):
             )
             self.assertEqual(report["stages"]["F1"]["rows"], len(test))
             comparison = pd.read_csv(output / "model_comparison.csv")
-            self.assertEqual(len(comparison), 13)
-            self.assertIn("One-Class SVM", comparison["Model"].values)
-            self.assertNotEqual(report["selected_model"], "One-Class SVM")
-            self.assertEqual(len(pd.read_csv(output / "one_class_folds.csv")), 5)
+            self.assertEqual(len(comparison), 12)
+            self.assertIn(report["selected_model"], comparison["Model"].values)
+            self.assertNotIn("One-Class SVM", comparison["Model"].values)
+            self.assertFalse((output / "one_class_folds.csv").exists())
+            with ZipFile(output.with_suffix(".zip")) as archive:
+                self.assertNotIn("one_class_folds.csv", archive.namelist())
+                self.assertNotIn("credit_risk_assessment.csv", archive.namelist())
+                self.assertEqual(RuleSet.model_validate_json(archive.read("rule_set.json")), load_rule_set())
+                self.assertEqual(bundle["rule_set"], load_rule_set().model_dump())
+                summary = pd.read_csv(archive.open("policy_summary.csv")).set_index("decision")
+                self.assertEqual(summary.loans.sum(), len(test))
+                self.assertEqual(summary.loc["refer", "loans"], test.combined_income.isna().sum())
+                self.assertEqual(summary.model_flagged.sum(), (scores >= bundle["threshold"]).sum())
             self.assertEqual(bundle["target_recall"], 0.60)
             for rule, key in [("Screening", "threshold"), ("Maximum F2", "f2_threshold"), ("F1", "f1_threshold")]:
                 stage = report["stages"][rule]

@@ -21,6 +21,7 @@ expect() {  # expect "<changed paths>" "<job>=<value>" ...
 expect "models/investor/manifest.json" investor_model=true image=true deploy=true ml_tests=false pipeline=false
 expect "pipeline/retrain.py" pipeline=true pipeline_tests=true ml_tests=false investor_model=false deploy=true
 expect "Dockerfile.trainer" pipeline=true pipeline_tests=true deploy=true
+expect "app/rules/rule_set.json" api_tests=true pipeline=true pipeline_tests=true deploy_pipeline=true
 expect "tests/test_pipeline_retrain.py" pipeline_tests=true deploy=false
 expect "ml/run.py" ml_tests=true pipeline=true pipeline_tests=true investor_model=false
 expect "tests/test_serving.py" ml_tests=true image=true

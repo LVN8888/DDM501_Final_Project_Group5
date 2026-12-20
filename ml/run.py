@@ -6,10 +6,10 @@ from tempfile import TemporaryDirectory
 
 import joblib
 import matplotlib.pyplot as plt
-import pandas as pd
 
+from app.rules import load_rule_set
 from ml import tracking
-from ml.balancing import benchmark_one_class, compare_balancing
+from ml.balancing import compare_balancing
 from ml.baseline import baseline
 from ml.config import LOAN_INPUTS, OUTPUT, ROOT, WORKBOOK
 from ml.data import inspect_workbook, load_loans
@@ -19,6 +19,7 @@ from ml.evaluate import evaluate
 from ml.export import export_results
 from ml.feature_engineering import check_features
 from ml.model_build import compare_models
+from ml.policy import summarize_policy
 from ml.split import prepare_loans, split_loans
 from ml.tuning import calibrate, tune
 
@@ -26,6 +27,7 @@ from ml.tuning import calibrate, tune
 def run(workbook=WORKBOOK, output=OUTPUT, trials=25, export_predictions=False, tags=None):
     if trials < 1:
         raise ValueError("trials must be positive")
+    rules = load_rule_set()
     if tracking.enabled():
         tracking.check_connection()
     output = Path(output).resolve()
@@ -43,19 +45,16 @@ def run(workbook=WORKBOOK, output=OUTPUT, trials=25, export_predictions=False, t
         pipelines, unweighted = compare_models(X_train, y_train, cv, joblib.Memory(folder, verbose=0))
         results = [majority, *compare_balancing(pipelines, unweighted, X_train, y_train, cv)]
         winner, comparison = tune(pipelines, results, X_train, y_train, cv, trials, output)
-        # Anomaly scores are a benchmark only and cannot enter probability calibration.
-        benchmark, folds = benchmark_one_class(X_train, y_train, cv)
-        comparison = pd.concat([comparison, pd.DataFrame([benchmark])]).sort_values(
-            "AP", ascending=False, ignore_index=True
-        )
         original, model, thresholds, costs = calibrate(pipelines[winner["Model"]], X_train, y_train, cv, output)
     report, evaluation, assessment, worst, probabilities = evaluate(
-        holdout, cleaned, original, model, winner, thresholds, output
+        holdout, cleaned, original, model, winner, thresholds, output, rules
     )
-    tables = dict(model_comparison=comparison, evaluation=evaluation, validation_costs=costs, one_class_folds=folds)
+    tables = dict(model_comparison=comparison, evaluation=evaluation, validation_costs=costs)
+    tables["policy_summary"] = summarize_policy(assessment)
+    print(tables["policy_summary"])
     if export_predictions:
         tables.update(credit_risk_assessment=assessment, worst_errors=worst)
-    export_results(output, model, report, X_train, holdout, probabilities, tables)
+    export_results(output, model, report, X_train, holdout, probabilities, tables, rules)
     if tracking.enabled():
         report["mlflow_run_id"] = tracking.log_training(
             output, report, comparison, model, train, holdout, trials=trials, workbook=workbook, tags=tags
