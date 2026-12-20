@@ -20,6 +20,7 @@ from app.schemas import (
 DEFAULT_API_URL = os.environ.get("CREDIT_API_URL", "http://127.0.0.1:8000").strip().rstrip("/")
 
 EXAMPLE = TRAINED_MODEL_FEATURES_EXAMPLE
+SURVIVAL = "Model ghép (survival)"
 
 # Values the investor model was trained on; labels are specific to the Vietnamese interface.
 COUNTRIES = {
@@ -91,7 +92,7 @@ def loan_fields() -> dict[str, Any]:
     return features
 
 
-def show_api_status(api_url: str, bondora: bool = False) -> str | None:
+def show_api_status(api_url: str, model_url: str, bondora: bool = False) -> str | None:
     with st.sidebar:
         st.subheader("Kết nối")
         st.button("Kiểm tra kết nối", icon=":material/refresh:", width="stretch")
@@ -134,7 +135,7 @@ def show_api_status(api_url: str, bondora: bool = False) -> str | None:
                     st.warning(f"{label} chưa sẵn sàng")
             return
         try:
-            response = requests.get(f"{api_url}/model/info", timeout=3)
+            response = requests.get(f"{model_url}/model/info", timeout=10)  # the first call may load the model
             response.raise_for_status()
             model = ModelInfo.model_validate(response.json())
         except (requests.RequestException, ValidationError):
@@ -151,7 +152,7 @@ def show_api_status(api_url: str, bondora: bool = False) -> str | None:
         return model.name
 
 
-def predict(features: dict[str, Any], api_url: str) -> None:
+def predict(features: dict[str, Any], api_url: str, model_url: str) -> None:
     st.session_state.pop("prediction", None)
     payload = {"features": features}
 
@@ -161,7 +162,7 @@ def predict(features: dict[str, Any], api_url: str) -> None:
 
     try:
         with st.spinner("Đang gửi hồ sơ…"):
-            response = requests.post(f"{api_url}/predict", json=payload, timeout=10)
+            response = requests.post(f"{model_url}/predict", json=payload, timeout=10)
 
         if response.status_code == 503:
             st.warning("Mô hình chưa sẵn sàng. Kiểm tra trạng thái mô hình rồi thử lại.")
@@ -182,7 +183,7 @@ def predict(features: dict[str, Any], api_url: str) -> None:
         st.error("Không nhận được phản hồi dự đoán hợp lệ. Hãy kiểm tra kết nối và thử lại.")
         return
 
-    st.session_state["prediction"] = (payload, result, api_url)
+    st.session_state["prediction"] = (payload, result, model_url)
 
 
 def render_bondora_form(api_url: str) -> None:
@@ -335,10 +336,14 @@ def main() -> None:
         )
         product = st.radio(
             "Bộ mô hình",
-            ["Investor", "Bondora PD12"],
-            help="Bondora dự đoán PD12 từ năm biến có tại thời điểm giải ngân.",
+            ["Investor", SURVIVAL, "Bondora PD12"],
+            help=(
+                "Model ghép dùng cùng bảy thông tin như Investor, kết hợp XGBoost survival và Logistic. "
+                "Bondora dự đoán PD12 từ năm biến có tại thời điểm giải ngân."
+            ),
         )
-    show_api_status(api_url, bondora=product == "Bondora PD12")
+    model_url = f"{api_url}/survival" if product == SURVIVAL else api_url
+    show_api_status(api_url, model_url, bondora=product == "Bondora PD12")
 
     st.markdown(":material/account_balance: **CREDIT RISK**  ·  Hệ thống thẩm định tín dụng", anchors=False)
     st.divider()
@@ -371,10 +376,10 @@ def main() -> None:
         st.caption("Xác suất vỡ nợ ước tính từ mô hình")
         st.divider()
         if submitted:
-            predict(features, api_url)
+            predict(features, api_url, model_url)
 
         prediction = st.session_state.get("prediction")
-        if prediction is None:
+        if prediction is None or prediction[2] != model_url:  # a result of another model is not shown here
             if not submitted:
                 st.space("medium")
                 st.subheader("Chưa có kết quả")
@@ -382,7 +387,7 @@ def main() -> None:
                 st.space("medium")
             return
 
-        request, result, prediction_api_url = prediction
+        request, result, _ = prediction
         st.altair_chart(
             probability_chart(result.probability),
             width="content",
@@ -399,7 +404,7 @@ def main() -> None:
 
         st.divider()
         with st.expander("Dữ liệu gửi và phản hồi API"):
-            st.code(f"POST {prediction_api_url}/predict", language=None)
+            st.code(f"POST {model_url}/predict", language=None)
             st.json({"request": request, "response": result.model_dump()})
 
 

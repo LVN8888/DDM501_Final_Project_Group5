@@ -6,6 +6,7 @@ MOCK_MODEL=false  TrainedModel: the investor champion in MODEL_DIR (default ``mo
                   (the bundle ``ml.export`` wrote, pulled from R2 by CI and the deploy).
                   If it cannot be loaded, the cause is logged and UnconfiguredModel reports
                   ``ready: false`` (predictions answer 503), so a deployment health check fails.
+SurvivalModel is separate from both and answers only under ``/survival``.
 """
 
 import json
@@ -33,6 +34,7 @@ logger = logging.getLogger(__name__)
 MANIFEST_FILE = "manifest.json"
 BUNDLE_FILE = "investor_credit_risk.joblib"
 DEFAULT_MODEL_DIR = Path("models/investor")
+DEFAULT_SURVIVAL_MODEL = Path("models/survival/survival_credit_risk.joblib")
 MOCK_BASELINE = Path("monitoring/mock_baseline.json")
 DATE = "loan_issued_at"
 CATEGORICAL = ("country", "customer_risk_rating")
@@ -218,8 +220,32 @@ class TrainedModel:
 
         row = pd.DataFrame([self.validate(features)], columns=self.input_columns)
         row[DATE] = pd.to_datetime(row[DATE])
-        probability = float(self.pipeline.predict_proba(row)[0, 1])
-        return ModelScore(probability=probability, model_version=self.version)
+        return ModelScore(probability=self._score(row), model_version=self.version)
+
+    def _score(self, row) -> float:
+        return float(self.pipeline.predict_proba(row)[0, 1])
+
+
+class SurvivalModel(TrainedModel):
+    """The survival XGBoost blended with a Logistic: the bundle experiments/survival_model.py writes.
+
+    It takes the same inputs as the champion. A missing rating must stay an error: the model would score it like AA.
+    """
+
+    def __init__(self, path: Path) -> None:
+        import joblib
+
+        self.bundle = joblib.load(path)
+        self.version = f"survival-blend-{self.bundle['report']['saved_model']['snapshot']}"
+        self.name = self.bundle["name"]
+        self.threshold = float(self.bundle["cost_threshold"])
+        self.input_columns = list(self.bundle["features"])
+        self.levels = self.bundle["levels"]
+
+    def _score(self, row) -> float:
+        from ml.survival import predict_pd
+
+        return float(predict_pd(self.bundle, row)[0])
 
 
 def validate_bondora_features(features: dict[str, Any], include_rating: bool) -> None:
@@ -318,6 +344,10 @@ def create_bondora_four_feature_service() -> BondoraFourFeatureService:
         "BONDORA_XGB_PREPROCESSING_PATH", str(asset_dir / "xgboost_4_features_preprocessing.json")
     ))
     return BondoraFourFeatureService(model, preprocessing)
+
+
+def create_survival_model() -> SurvivalModel:
+    return SurvivalModel(Path(os.getenv("SURVIVAL_MODEL_PATH", "").strip() or DEFAULT_SURVIVAL_MODEL))
 
 
 def create_model() -> ModelAdapter:

@@ -26,37 +26,20 @@ from experiments.survival_xgboost import (
     SELECTION,
     WINDOW,
     censored_training_set,
-    encode,
     evaluate,
     fit,
     load,
     months_between,
-    predict,
     summarize,
 )
 from ml.config import DATE, LOAN_INPUTS, LOAN_TARGET, ROOT, SEED, START, WORKBOOK
 from ml.export import serving_levels
 from ml.feature_engineering import candidate, engineer
+from ml.survival import blend, encode, predict, predict_pd
 from ml.tuning import select_thresholds
 
 OUTPUT = ROOT / "reports" / "survival_model"
 TEAM, SURVIVAL, BLEND = "Logistic (model của nhóm)", "XGBoost survival", "Ghép"
-
-
-def log_odds(prob):
-    return np.log(prob / (1 - prob))
-
-
-def blend(survival, logistic, weight):
-    """Weighted mean of the two PDs on the log-odds scale."""
-    return 1 / (1 + np.exp(-(weight * log_odds(survival) + (1 - weight) * log_odds(logistic))))
-
-
-def predict_pd(bundle, loans):
-    """Probability of default within 12 months. Unknown countries get no country effect."""
-    x = encode(engineer(loans[LOAN_INPUTS])).reindex(columns=bundle["columns"], fill_value=0.0)
-    logistic = bundle["logistic"].predict_proba(loans[LOAN_INPUTS])[:, 1]
-    return blend(predict(bundle["models"], x), logistic, bundle["weight"])
 
 
 def train_at(date, df, x):

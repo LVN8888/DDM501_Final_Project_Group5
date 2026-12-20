@@ -151,6 +151,20 @@ The trained model takes the seven loan fields it was trained on:
 
 Country and rating are matched without regard to case against the `levels` stored in the bundle. A missing or invalid field answers 422 with `detail.code = "INCOMPLETE_APPLICATION"` and one message per field. If the model files cannot be loaded, the cause is logged, `/model/info` reports `ready: false` and `/predict` answers 503.
 
+### Survival model
+
+`POST /survival/predict` scores the same seven fields with the survival XGBoost blended with a Logistic ([how and why](experiments/FLOW.md)). Validation, rules and response are those of `/predict`, and the champion is not affected. `GET /survival/model/info` shows the version. The model file is not in Git. Train it, then copy it to the default path, or point `SURVIVAL_MODEL_PATH` to it:
+
+```powershell
+python -X utf8 -m experiments.survival_model
+New-Item -ItemType Directory -Force models/survival
+Copy-Item reports/survival_model/survival_credit_risk.joblib models/survival/
+```
+
+Without the file, `/survival` answers 503 and the rest of the API works as before.
+
+### Credit rules
+
 `/predict` then applies the credit rule set RB-2.0 (`app/rules/rule_set.json`; `RULE_SET_PATH` points to another file, and changing it needs no retraining). Any of these reason codes sends the application to a credit officer (`refer`):
 
 | Code | Fires when |
@@ -200,7 +214,8 @@ model, choose the **Investor loan** example to fill all seven fields. The [OpenA
 The Streamlit interface calls `/health`, `/model/info`, and `/predict`. Its form opens with a sample loan and asks for
 the seven loan fields: issue date, amount in EUR, term in months, yearly interest rate in percent, monthly income
 (or "Chưa rõ thu nhập", which sends no income), country and risk rating. It shows the probability of default, the
-decision with its reasons, and the rule set version.
+decision with its reasons, and the rule set version. **Model ghép (survival)** in the sidebar sends the same form to
+`/survival/predict`.
 
 The interface also offers **Bondora PD12**, using the CatBoost model trained on loans already
 disbursed and the calibration selected separately for each rating. Enter the issued amount, initial

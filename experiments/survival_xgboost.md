@@ -145,7 +145,7 @@ python -X utf8 -m experiments.survival_model
 
 ```python
 import joblib
-from experiments.survival_model import predict_pd
+from ml.survival import predict_pd
 
 bundle = joblib.load("reports/survival_model/survival_credit_risk.joblib")
 pd12 = predict_pd(bundle, loans)  # DataFrame có 7 cột đầu vào trong bundle["features"]

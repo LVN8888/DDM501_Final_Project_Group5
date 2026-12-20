@@ -24,6 +24,7 @@ from app.service import (
     create_bondora_four_feature_service,
     create_bondora_service,
     create_model,
+    create_survival_model,
 )
 
 RULE_SET = load_rule_set()  # a bad rule file stops the app here, not at the first request
@@ -60,6 +61,18 @@ def get_bondora_four_feature_service():
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Bondora four-feature model is not configured yet.",
+        ) from exc
+
+
+@lru_cache
+def get_survival_service() -> PredictionService:
+    try:
+        return PredictionService(create_survival_model(), rule_set=RULE_SET)
+    except Exception as exc:
+        logger.exception("Survival model could not be loaded")
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Survival model is not configured yet.",
         ) from exc
 
 
@@ -105,6 +118,25 @@ def predict(
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=detail) from exc
     except ModelNotReadyError as exc:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)) from exc
+
+
+@app.get("/survival/model/info", response_model=ModelInfo, tags=["Survival"])
+def survival_model_info() -> ModelInfo:
+    return get_survival_service().get_model_info()
+
+
+@app.post(
+    "/survival/predict",
+    response_model=PredictionResponse,
+    tags=["Survival"],
+    summary="Score a loan with the survival XGBoost blended with a Logistic; same inputs and rules as /predict",
+    responses={
+        422: {"description": "Invalid request body, or an incomplete application (code INCOMPLETE_APPLICATION)"},
+        503: {"description": "The survival model file is unavailable"},
+    },
+)
+def predict_survival(request: PredictionRequest) -> PredictionResponse:
+    return predict(request, get_survival_service())
 
 
 @app.get("/bondora/model/info", response_model=ModelInfo, tags=["Bondora PD12"])

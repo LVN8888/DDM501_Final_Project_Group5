@@ -16,8 +16,8 @@ from xgboost import XGBClassifier
 
 from ml.config import DATE, LOAN_INPUTS, LOAN_TARGET, SEED, WORKBOOK
 from ml.data import load_loans
-from ml.data_cleaning import RATINGS
-from ml.feature_engineering import candidate, engineer, num
+from ml.feature_engineering import candidate, engineer
+from ml.survival import PRIOR, encode, predict
 
 HORIZON = 12
 WINDOW = HORIZON + 24  # oldest loan age used for training, in months
@@ -25,7 +25,6 @@ MIN_REVEALED = 0.05  # below this share of visible defaults a loan is too young 
 SELECTION = ["2025-02", "2025-03", "2025-04", "2025-05", "2025-06"]
 FINAL = ["2025-07", "2025-08", "2025-09", "2025-10"]
 MAIN = "Pipeline main"
-PRIOR = np.log(0.08 / 0.92)
 # The XGBoost settings of ml.model_build, so the variants differ only in features and labels.
 PARAMS = dict(n_estimators=150, max_depth=3, learning_rate=0.05, subsample=0.8, colsample_bytree=0.8)
 
@@ -34,7 +33,7 @@ def months_between(start, end):
     return (end - start) / np.timedelta64(1, "D") / (365.25 / 12)
 
 
-def load(workbook):
+def load(workbook, extra=()):
     """All loans in issue order, with the age in months at which each default became visible, and the snapshot date."""
     df = load_loans(workbook)
     df.columns = df.columns.str.strip().str.lower().str.replace(" ", "_", regex=False)
@@ -44,12 +43,7 @@ def load(workbook):
     # months_in_default is whole months, so this is the latest possible default age: never too early.
     df["default_age"] = months_between(df[DATE], snapshot) - df["months_in_default"]
     df = df.sort_values(DATE, kind="stable", ignore_index=True)
-    return df[[*LOAN_INPUTS, "default_age"]].assign(risk=df[LOAN_TARGET]), snapshot
-
-
-def encode(x):
-    base = x[num].assign(rating=x["customer_risk_rating"].map({r: i for i, r in enumerate(RATINGS)}))
-    return base.join(pd.get_dummies(x["country"], prefix="country", dtype=float))
+    return df[[*LOAN_INPUTS, "default_age", *extra]].assign(risk=df[LOAN_TARGET]), snapshot
 
 
 def build_features(df):
@@ -80,26 +74,22 @@ def build_features(df):
     return base, base.join(price)
 
 
-def censored_training_set(age, risk, default_age):
+def censored_training_set(age, risk, default_age, horizon=HORIZON):
     """Rows, labels and base margins for loans of the given age (months) on the training date."""
     default_age = np.where(risk == 1, default_age, np.nan)
-    matured = (age >= HORIZON) & (age <= WINDOW)
-    known = np.sort(np.clip(default_age[matured & ~np.isnan(default_age)], 0, HORIZON))
-    revealed = np.searchsorted(known, np.minimum(age, HORIZON), side="right") / len(known)
-    rows = np.flatnonzero((age > 0) & (age <= WINDOW) & (revealed >= MIN_REVEALED))
-    # A default with an unknown date only counts once the 12 months are over.
-    labels = np.where(age >= HORIZON, risk, default_age <= age)[rows].astype(int)
+    window = horizon + WINDOW - HORIZON
+    matured = (age >= horizon) & (age <= window)
+    known = np.sort(np.clip(default_age[matured & ~np.isnan(default_age)], 0, horizon))
+    revealed = np.searchsorted(known, np.minimum(age, horizon), side="right") / len(known)
+    rows = np.flatnonzero((age > 0) & (age <= window) & (revealed >= MIN_REVEALED))
+    # A default with an unknown date only counts once the horizon is over.
+    labels = np.where(age >= horizon, risk, default_age <= age)[rows].astype(int)
     return rows, labels, PRIOR + np.log(revealed[rows])
 
 
 def fit(x, rows, labels, margin, params=PARAMS):
     models = [XGBClassifier(n_jobs=2, eval_metric="logloss", random_state=seed, **params) for seed in (SEED, SEED + 1)]
     return [model.fit(x.iloc[rows], labels, base_margin=margin) for model in models]
-
-
-def predict(models, x):
-    """Mean of the seeds. Scoring uses the margin of a 12-month-old loan, which gives PD12."""
-    return np.mean([m.predict_proba(x, base_margin=np.full(len(x), PRIOR))[:, 1] for m in models], axis=0)
 
 
 def fit_predict(x, rows, labels, margin, future):
