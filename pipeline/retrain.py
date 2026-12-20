@@ -195,7 +195,7 @@ def _work(store: Store, release: bool, workdir: Path, result: dict) -> None:
     client.set_tag(run_id, "decision", decision["decision"])
     if champion_score:
         client.set_tag(run_id, "champion_model_version", champion.version)
-        for name in ("cost", "ap", "auc", "precision", "recall"):
+        for name in ("cost", "eur", "ap", "auc", "precision", "recall"):
             client.log_metric(run_id, f"champion_holdout_{name}", float(champion_score[name]))
         client.log_metric(run_id, "cost_delta", float(decision["cost_delta"]))
         client.log_metric(run_id, "ap_delta", float(decision["ap_delta"]))

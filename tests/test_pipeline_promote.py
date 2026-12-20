@@ -256,9 +256,16 @@ class VerifyTests(unittest.TestCase):
 
     def test_verify_detects_metric_mismatch(self):
         manifest = self.manifest()
-        manifest["metrics"]["challenger"]["cost"] += 1
+        manifest["metrics"]["challenger"]["false_negatives"] += 1
         problems = verify(self.store, manifest)
-        self.assertTrue(any("cost" in p for p in problems), problems)
+        self.assertTrue(any("false_negatives" in p for p in problems), problems)
+
+    def test_verify_ignores_a_cost_written_with_another_ratio(self):
+        """A manifest from the 5:1 era re-scores cleanly: the same errors give another cost at 3:1."""
+        manifest = self.manifest()
+        challenger = manifest["metrics"]["challenger"]
+        challenger["cost"] = 5 * challenger["false_negatives"] + challenger["false_positives"]
+        self.assertEqual(verify(self.store, manifest), [])
 
     def test_save_bundle_writes_the_checked_bytes(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -287,7 +294,7 @@ class VerifyTests(unittest.TestCase):
 
     def test_cli_save_writes_nothing_when_the_rescore_differs(self):
         manifest = self.manifest()
-        manifest["metrics"]["challenger"]["cost"] += 1
+        manifest["metrics"]["challenger"]["false_positives"] += 1
         self.assertEqual(self.cli(manifest, "--save"), (1, None))
 
     def test_cli_pull_checks_the_hash_without_reading_the_dataset(self):

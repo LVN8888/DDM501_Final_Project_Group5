@@ -11,7 +11,7 @@ from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import FunctionTransformer
 
 from ml.baseline import SCORING
-from ml.config import MARGIN, RECALL_FLOOR, SEED, TARGET_RECALL
+from ml.config import COST_RATIO, MARGIN, RECALL_FLOOR, SEED, TARGET_RECALL
 from ml.data import save_plot
 
 
@@ -125,7 +125,7 @@ def select_thresholds(y_val, validation_prob, output):
                 f2=fbeta_score(y_val, pred, beta=2, zero_division=0),
                 flagged=int(tp + fp),
                 caught=int(tp),
-                cost=int(5 * fn + fp),
+                cost=int(COST_RATIO * fn + fp),
                 missed=int(fn),
                 false_alarms=int(fp),
             )

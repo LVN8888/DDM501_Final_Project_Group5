@@ -1,4 +1,4 @@
-"""Streamlit interface for the credit risk API (investor loans, rule set RB-2.0)."""
+"""Streamlit interface for the credit risk API (investor loans, rule set RB-2.1)."""
 
 import os
 from datetime import date
@@ -35,7 +35,8 @@ REASONS = {
     "HIGH_LOAN_AMOUNT": "Số tiền vay vượt 10.000 EUR",
     "LONG_TERM_LOAN": "Thời hạn vay trên 120 tháng",
     "HIGH_RISK_RATING": "Hạng rủi ro F, G hoặc HR",
-    "INCOME_UNKNOWN": "Chưa rõ thu nhập",
+    "INCOME_UNKNOWN": "Chưa rõ thu nhập (trống hoặc dưới 1 EUR)",
+    "THIN_COUNTRY": "Quốc gia có dưới 200 khoản vay trong dữ liệu huấn luyện",
 }
 
 

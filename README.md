@@ -54,7 +54,7 @@ After the checks pass on a push to `main`, the workflow publishes the tested ima
 
 The model predicts whether an investor loan defaults within 12 months. [`ml/README.md`](ml/README.md) describes the twelve steps of `python -m ml.run` (data checks, chronological split, model comparison, tuning, calibration, the F1 and cost thresholds, evaluation and export). The workbook `data/loan_dataset_investor.xlsx` is git-ignored and never committed or uploaded to MLflow.
 
-`ml.run` saves `investor_credit_risk.joblib`, a bundle with the calibrated pipeline, the F1 `threshold`, the `cost_threshold` (lowest 5 × false negatives + false positives), the holdout average precision, the input columns, the accepted `levels` of `country` and `customer_risk_rating`, and a `monitoring` baseline (mean and standard deviation of each numeric input, and the approval rate at the cost threshold).
+`ml.run` saves `investor_credit_risk.joblib`, a bundle with the calibrated pipeline, the screening `threshold`, the `cost_threshold` (lowest 3 × false negatives + false positives: a missed default costs about three false alarms in the cash flows of closed loans), the holdout average precision, the input columns, the accepted `levels` of `country` and `customer_risk_rating`, the training loans per country (`country_loans`, for `THIN_COUNTRY`), and a `monitoring` baseline (mean and standard deviation of each numeric input, and the approval rate at the cost threshold).
 
 ## Model release
 
@@ -84,23 +84,24 @@ The trained model takes the seven loan fields it was trained on:
 | `loan_issued_at` | ISO date or date-time from 1990 to 2100, for example `2025-05-14` |
 | `issued_amount` | EUR, above 0 and at most 1,000,000 |
 | `initial_loan_duration` | whole months, 1 to 180 |
-| `initial_interest_rate` | yearly rate as a fraction between 0 and 1 (`0.18` for 18%) |
-| `combined_income` | monthly EUR, at least 1; `null` or absent when unknown |
+| `initial_interest_rate` | yearly rate as a fraction between 0 and 1 (`0.18` for 18%); required, but the model does not read it: the rate is a price set by country and period, not a risk signal |
+| `combined_income` | monthly EUR, at least 0; `null`, absent or below 1 when unknown (below 1 means not declared) |
 | `country` | one of the training countries, for example `Finland`, `Estonia`, `Spain` |
 | `customer_risk_rating` | one of the training ratings, `AA` to `G` or `HR` |
 
 Country and rating are matched without regard to case against the `levels` stored in the bundle. A missing or invalid field answers 422 with `detail.code = "INCOMPLETE_APPLICATION"` and one message per field. If the model files cannot be loaded, the cause is logged, `/model/info` reports `ready: false` and `/predict` answers 503.
 
-`/predict` then applies the credit rule set RB-2.0 (`app/rules/rule_set.json`; `RULE_SET_PATH` points to another file, and changing it needs no retraining). Any of these reason codes sends the application to a credit officer (`refer`):
+`/predict` then applies the credit rule set RB-2.1 (`app/rules/rule_set.json`; `RULE_SET_PATH` points to another file, and changing it needs no retraining). Any of these reason codes sends the application to a credit officer (`refer`):
 
 | Code | Fires when |
 |---|---|
 | `HIGH_LOAN_AMOUNT` | `issued_amount` above 10,000 EUR |
 | `LONG_TERM_LOAN` | `initial_loan_duration` above 120 months |
 | `HIGH_RISK_RATING` | `customer_risk_rating` is `F`, `G` or `HR` |
-| `INCOME_UNKNOWN` | `combined_income` is `null` or absent (the model imputes it, a person should check it) |
+| `INCOME_UNKNOWN` | `combined_income` is `null`, absent or below 1 EUR (the model imputes it, a person should check it) |
+| `THIN_COUNTRY` | the model saw fewer than 200 training loans from `country` (`min_country_loans`): too few to learn its risk |
 
-Without a reason code, a probability below the bundle's `cost_threshold` (0.5 for the mock) is approved and the rest is rejected. A rule whose field is missing or not usable (possible with the mock) does not fire and is listed in `rules_not_evaluated`.
+Without a reason code, a probability below the bundle's `cost_threshold` (0.5 for the mock) is approved and the rest is rejected. A rule whose field is missing or not usable (possible with the mock) does not fire and is listed in `rules_not_evaluated`; so is `THIN_COUNTRY` when the model has no training counts (the mock, bundles trained before RB-2.1).
 
 `/metrics` counts the policy beside the model metrics:
 

@@ -43,7 +43,11 @@ def save_bundle(store: Store, manifest: dict, path: Path) -> None:
 
 
 def verify(store: Store, manifest: dict) -> list[str]:
-    """Problems found: the bundle and data hashes, and the challenger's cost and AP re-scored on the holdout."""
+    """Problems found: the bundle and data hashes, and the challenger's errors and AP re-scored on the holdout.
+
+    The missed defaults and false alarms are compared, not the cost they add up to: the cost ratio can change
+    (5:1 until RB-2.1, 3:1 since) without the model's predictions changing.
+    """
     try:
         bundle = fetch_bundle(store, manifest)
     except ValueError as exc:
@@ -59,7 +63,7 @@ def verify(store: Store, manifest: dict) -> list[str]:
     expected = manifest["metrics"]["challenger"]
     return [
         f"{key} re-scored {scored[key]} differs from the manifest {expected[key]}"
-        for key in ("cost", "ap", "rows")
+        for key in ("false_negatives", "false_positives", "ap", "rows")
         if abs(scored[key] - expected[key]) > TOLERANCE
     ]
 

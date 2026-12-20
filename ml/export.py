@@ -84,7 +84,7 @@ def monitoring_baseline(X_train, probabilities, cost_threshold):
     )
 
 
-def export_results(output, model, report, X_train, holdout, probabilities, tables, rules):
+def export_results(output, model, report, X_train, holdout, probabilities, tables, rules, country_loans):
     X_test = holdout[LOAN_INPUTS]
     tables["feature_importance"] = importance(model, X_test, holdout["risk"].to_numpy(), output)
     summary, mix = input_profile(X_train)
@@ -113,6 +113,7 @@ def export_results(output, model, report, X_train, holdout, probabilities, table
             target=LOAN_TARGET,
             name=report["selected_model"],
             levels=serving_levels(X_train),
+            country_loans=country_loans,  # THIN_COUNTRY in the API
             monitoring=monitoring_baseline(X_train, probabilities, report["cost_threshold"]),
         ),
         path,
@@ -122,8 +123,14 @@ def export_results(output, model, report, X_train, holdout, probabilities, table
     scores = restored["model"].predict_proba(sample)[:, 1]
     np.testing.assert_allclose(scores, probabilities[:5])
     pd.testing.assert_frame_equal(
-        apply_policy(sample, scores, restored["threshold"], RuleSet.model_validate(restored["rule_set"])),
-        apply_policy(sample, probabilities[:5], report["threshold"], rules),
+        apply_policy(
+            sample,
+            scores,
+            restored["threshold"],
+            RuleSet.model_validate(restored["rule_set"]),
+            restored["country_loans"],
+        ),
+        apply_policy(sample, probabilities[:5], report["threshold"], rules, country_loans),
     )
     # Explicit file list keeps previous row-level exports out of subsequent archives.
     with ZipFile(output.parent / (output.name + ".zip"), "w", ZIP_DEFLATED) as archive:

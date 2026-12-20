@@ -6,6 +6,7 @@ from tempfile import TemporaryDirectory
 
 import joblib
 import matplotlib.pyplot as plt
+import pandas as pd
 
 from app.rules import load_rule_set
 from ml import tracking
@@ -13,9 +14,9 @@ from ml.balancing import compare_balancing
 from ml.baseline import baseline
 from ml.config import LOAN_INPUTS, OUTPUT, ROOT, WORKBOOK
 from ml.data import inspect_workbook, load_loans
-from ml.data_cleaning import audit_inputs
+from ml.data_cleaning import audit_inputs, country_counts
 from ml.eda import explore
-from ml.evaluate import evaluate
+from ml.evaluate import evaluate, gap_evaluation
 from ml.export import export_results
 from ml.feature_engineering import check_features
 from ml.model_build import compare_models
@@ -46,15 +47,19 @@ def run(workbook=WORKBOOK, output=OUTPUT, trials=25, export_predictions=False, t
         results = [majority, *compare_balancing(pipelines, unweighted, X_train, y_train, cv)]
         winner, comparison = tune(pipelines, results, X_train, y_train, cv, trials, output)
         original, model, thresholds, costs = calibrate(pipelines[winner["Model"]], X_train, y_train, cv, output)
+    country_loans = country_counts(X_train)
     report, evaluation, assessment, worst, probabilities = evaluate(
-        holdout, cleaned, original, model, winner, thresholds, output, rules
+        holdout, cleaned, original, model, winner, thresholds, output, rules, country_loans
     )
+    gap = gap_evaluation(original, train, holdout)
+    report.update(gap_ap=gap["ap"], gap_auc=gap["auc"], gap_train_rows=gap["train_rows"])
     tables = dict(model_comparison=comparison, evaluation=evaluation, validation_costs=costs)
+    tables["gap_evaluation"] = pd.DataFrame([gap])
     tables["policy_summary"] = summarize_policy(assessment)
     print(tables["policy_summary"])
     if export_predictions:
         tables.update(credit_risk_assessment=assessment, worst_errors=worst)
-    export_results(output, model, report, X_train, holdout, probabilities, tables, rules)
+    export_results(output, model, report, X_train, holdout, probabilities, tables, rules, country_loans)
     if tracking.enabled():
         report["mlflow_run_id"] = tracking.log_training(
             output, report, comparison, model, train, holdout, trials=trials, workbook=workbook, tags=tags

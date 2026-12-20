@@ -34,6 +34,17 @@ its supporting Python modules, package versions and CSVs. Add `--export-predicti
 the notebook's row-level assessments and worst errors in both locations.
 Use a fresh output directory to avoid retaining files from previous runs.
 
+## Features
+
+The model reads five numbers and four categories derived from the loan fields
+([feature_engineering.py](feature_engineering.py)): log amount, log income, term in months,
+amount / income, payment / income with the payment taken as amount / term, whether the income is
+missing, the rating (0 to 8), the term band (`<=12`, `13-36`, `37-59`, `60`, `61-84`, `>84`) and the
+country. The interest rate is required by the API but not read: it is a price set by country and
+period, not a risk signal. An income below 1 EUR counts as missing (not declared). The issue month
+is not used: a numeric month extrapolates when the training data covers part of the year. The
+evidence for each choice is in [docs/data-issues.md](../docs/data-issues.md).
+
 ## Model selection and screening
 
 The five expanding time folds measure average precision (AP) on later loans.
@@ -50,7 +61,7 @@ Flag a loan when its calibrated probability is at least the saved cutoff.
 | Previous screening | `previous_threshold` | Highest precision with at least 55% validation recall |
 | Maximum F2 | `f2_threshold` | Highest validation F2, giving recall more weight than precision |
 | Calibrated F1 | `f1_threshold` | Highest validation F1 |
-| Calibrated cost | `cost_threshold` | Lowest value of five times missed defaults plus false alarms on a 0.01 grid |
+| Calibrated cost | `cost_threshold` | Lowest value of `COST_RATIO` (3) times missed defaults plus false alarms on a 0.01 grid |
 
 Set the screening target in [config.py](config.py). It must exceed `RECALL_FLOOR`
 (0.50) and be at most 1. Actual recall can differ on later loans. The screening
@@ -64,6 +75,15 @@ so their exact cutoffs can fall between grid points. Read `evaluation.csv` for
 the frozen rules on the newest 20% of loans. F2 equals
 `5 × TP / (5 × TP + 4 × FN + FP)`, where TP counts defaults caught, FN counts
 missed defaults and FP counts false alarms.
+
+A missed default costs about three false alarms: in the cash flows of the closed 2016-2020 loans a default
+approved loses about 1,150 EUR and a good loan approved earns about 400 EUR. `evaluation.csv` reports the
+cost (`3 × FN + FP`) and that EUR result (`eur`) for every rule.
+
+The holdout trains on loans up to the day before its first loan, while a live model's newest outcome is a
+year old. `gap_evaluation.csv` refits the selected pipeline on the loans issued at least 12 months before the
+holdout and reports its holdout AP and ROC-AUC (`gap_ap`, `gap_auc` in MLflow as `holdout_gap_ap`); on the
+investor loans it is 0.011 to 0.014 AP below the holdout figure.
 
 With `--export-predictions`, compare `predicted_risk`, `previous_prediction`,
 `f1_prediction`, `f2_prediction` and `cost_prediction` in `credit_risk_assessment.csv`.
@@ -80,8 +100,8 @@ the cost cutoff, so automatic decisions can differ.
 With `--export-predictions`, both row-level tables include `decision`, `reason_codes`,
 `rules_not_evaluated` and `rule_set_version`. Multiple codes are separated by `|`.
 The ZIP includes the rule snapshot as `rule_set.json`. To replay a saved bundle,
-pass the raw loans, calibrated probabilities, `bundle["threshold"]` and
-`RuleSet.model_validate(bundle["rule_set"])` to `apply_policy`.
+pass the raw loans, calibrated probabilities, `bundle["threshold"]`,
+`RuleSet.model_validate(bundle["rule_set"])` and `bundle["country_loans"]` to `apply_policy`.
 
 ## Record runs in MLflow
 

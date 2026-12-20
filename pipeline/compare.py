@@ -3,7 +3,8 @@
 import pandas as pd
 from sklearn.metrics import average_precision_score, confusion_matrix, precision_score, recall_score, roc_auc_score
 
-from ml.config import LOAN_INPUTS
+from ml.config import COST_RATIO, LOAN_INPUTS
+from ml.policy import eur_result
 from pipeline.config import AP_TOLERANCE, COST_IMPROVEMENT
 
 # Float slack so that a rule met exactly (AP drop of 0.01) is not lost to rounding.
@@ -11,11 +12,11 @@ EPSILON = 1e-9
 
 
 def score(model, threshold: float, holdout: pd.DataFrame) -> dict:
-    """Metrics of the "Calibrated cost" stage of ml.evaluate: cost = 5·FN + FP at the cost threshold."""
+    """Metrics of the "Calibrated cost" stage of ml.evaluate: cost = COST_RATIO·FN + FP at the cost threshold."""
     y_true = holdout["risk"].to_numpy()
     prob = model.predict_proba(holdout[LOAN_INPUTS])[:, 1]
     pred = (prob >= threshold).astype(int)
-    _, fp, fn, _ = confusion_matrix(y_true, pred, labels=[0, 1]).ravel()
+    tn, fp, fn, _ = confusion_matrix(y_true, pred, labels=[0, 1]).ravel()
     return dict(
         rows=len(y_true),
         ap=float(average_precision_score(y_true, prob)),
@@ -24,7 +25,8 @@ def score(model, threshold: float, holdout: pd.DataFrame) -> dict:
         recall=float(recall_score(y_true, pred)),
         false_negatives=int(fn),
         false_positives=int(fp),
-        cost=int(5 * fn + fp),
+        cost=int(COST_RATIO * fn + fp),
+        eur=eur_result(tn, fn),
     )
 
 

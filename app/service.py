@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from app.prediction_metrics import FeatureBaseline, MonitoringBaseline, PredictionMetrics
-from app.rules import RuleSet, decide, evaluate_rules, load_rule_set
+from app.rules import MIN_INCOME, RuleSet, decide, evaluate_rules, load_rule_set
 from app.schemas import ModelInfo, PredictionRequest, PredictionResponse
 
 logger = logging.getLogger(__name__)
@@ -30,10 +30,9 @@ MOCK_BASELINE = Path("monitoring/mock_baseline.json")
 DATE = "loan_issued_at"
 CATEGORICAL = ("country", "customer_risk_rating")
 MAX_DURATION_MONTHS = 180
-# Bounds that keep the model's derived features (amount / income, issue month) finite and sensible.
+# Bounds that keep the model's derived features (amount / income) finite and sensible.
 ISSUE_YEARS = (1990, 2100)
 MAX_AMOUNT = 1_000_000
-MIN_INCOME = 1
 
 
 class ModelNotReadyError(Exception):
@@ -58,6 +57,7 @@ class ModelScore:
 
 class ModelAdapter(Protocol):
     threshold: float
+    country_loans: dict[str, int] | None  # training loans per country, for THIN_COUNTRY
 
     def get_info(self) -> ModelInfo: ...
 
@@ -66,6 +66,7 @@ class ModelAdapter(Protocol):
 
 class UnconfiguredModel:
     threshold = 0.5  # never used: predict always raises
+    country_loans = None
 
     def __init__(self, reason: str = "Model is not configured yet.") -> None:
         self.reason = reason
@@ -81,6 +82,7 @@ class MockModel:
     """Fixed response for API integration while the ML model is unavailable."""
 
     threshold = 0.5  # as in monitoring/mock_baseline.json
+    country_loans = None  # THIN_COUNTRY is not evaluated in mock mode
 
     def get_info(self) -> ModelInfo:
         return ModelInfo(ready=True, name="mock-model", version="mock")
@@ -126,6 +128,8 @@ class TrainedModel:
         self.input_columns: list[str] = list(bundle["features"])
         self.levels: dict[str, list[str]] = bundle.get("levels") or {}
         self.monitoring: dict | None = bundle.get("monitoring")
+        # Bundles before RB-2.1 have no counts: THIN_COUNTRY is then reported as not evaluated.
+        self.country_loans: dict[str, int] | None = bundle.get("country_loans")
         self.pipeline = bundle["model"]
         unknown = set(self.input_columns) - {
             DATE,
@@ -183,15 +187,16 @@ class TrainedModel:
         rate = _number(features.get("initial_interest_rate"))
         check("initial_interest_rate", rate is not None and 0 < rate < 1, "must be a fraction between 0 and 1", rate)
         income = features.get("combined_income")
-        if income is None:  # absent or null: the model imputes it
+        number = _number(income)
+        if income is None or (number is not None and 0 <= number < MIN_INCOME):
+            # Absent, null or below 1 EUR (not declared): the model imputes it, INCOME_UNKNOWN refers it.
             row["combined_income"] = float("nan")
         else:
-            income = _number(income)
             check(
                 "combined_income",
-                income is not None and income >= MIN_INCOME,
-                f"must be a number of at least {MIN_INCOME} or null",
-                income,
+                number is not None and number >= 0,
+                "must be a number of at least 0 or null",
+                number,
             )
         for col in CATEGORICAL:
             value = features.get(col)
@@ -275,7 +280,7 @@ class PredictionService:
         features = request.features
         self._check(features)
         score = self._model.predict(features)
-        outcome = evaluate_rules(features, self.rule_set)
+        outcome = evaluate_rules(features, self.rule_set, getattr(self._model, "country_loans", None))
         policy = decide(score.probability, self._model.threshold, outcome.hits)
         prediction = PredictionResponse(
             probability=score.probability,
