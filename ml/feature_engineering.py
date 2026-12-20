@@ -13,8 +13,38 @@ from sklearn.preprocessing import FunctionTransformer, OneHotEncoder, OrdinalEnc
 from ml.config import CATEGORICAL, KNN_DONORS, SEED, TERM_BANDS, TERM_EDGES
 from ml.data_cleaning import RATINGS, FoldKNNImputer, clean
 
+# A saved pipeline calls its feature function by name: ml.feature_engineering.<name>. Never change what a released
+# function returns; add a new one. ``engineer`` serves bundles trained before RB-2.1 (the champion until the next
+# promotion), ``engineer_v2`` every pipeline built since.
+
 
 def engineer(x):
+    """Derived inputs of bundles before RB-2.1: amortized payment from the rate, issue month, income 0 kept."""
+    x = clean(x, min_income=0)
+    amount = x.issued_amount.to_numpy(dtype=float)
+    term = x.initial_loan_duration.to_numpy(dtype=float)
+    income = x.combined_income.to_numpy(dtype=float)
+    monthly = x.initial_interest_rate.to_numpy(dtype=float) / 12.0
+    factor = 1.0 - (1.0 + monthly) ** (-term)
+    amortized = np.divide(
+        amount * monthly,
+        factor,
+        out=np.full(len(x), np.nan),
+        where=np.isfinite(factor) & (factor != 0),
+    )
+    payment = np.where(monthly != 0, amortized, amount / term)
+    valid_income = income > 0
+    return x.assign(
+        log_amount=np.log1p(amount),
+        log_income=np.log1p(income),
+        income_missing=np.isnan(income).astype(float),
+        amount_to_income=np.divide(amount, income, out=np.full(len(x), np.nan), where=valid_income),
+        payment_to_income=np.divide(payment, income, out=np.full(len(x), np.nan), where=valid_income),
+        issue_month=pd.to_datetime(x.loan_issued_at).dt.month,
+    )
+
+
+def engineer_v2(x):
     """Derived inputs. The rate is a price set by country and period, not a risk signal: the model does not
     read it, and the monthly payment is amount / term (docs/data-issues.md, issues 5, 8, 9)."""
     x = clean(x)
@@ -46,7 +76,7 @@ CATEGORIES = [*CATEGORICAL, "term_band"]
 
 
 def check_features(X_train, y_train):
-    engineered = engineer(X_train)
+    engineered = engineer_v2(X_train)
     cv = list(TimeSeriesSplit(n_splits=5).split(X_train))
     early, later = cv[-1]
     signals = {}
@@ -103,7 +133,7 @@ def candidate(model, cache=None):
     )
     return SamplingPipeline(
         [
-            ("derive", FunctionTransformer(engineer)),
+            ("derive", FunctionTransformer(engineer_v2)),
             ("prepare", prep),
             ("balance", "passthrough"),
             ("encode", encode),

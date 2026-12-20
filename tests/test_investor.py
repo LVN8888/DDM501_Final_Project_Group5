@@ -18,6 +18,7 @@ from app.rules import RuleSet, load_rule_set
 from ml.config import LOAN_INPUTS, LOAN_TARGET
 from ml.data_cleaning import prepare_loans
 from ml.evaluate import load_model
+from ml.feature_engineering import engineer, engineer_v2
 from ml.policy import apply_policy
 from ml.run import run
 from ml.split import split_loans
@@ -70,6 +71,22 @@ class LoanTests(unittest.TestCase):
         # Without training counts (or a country column) THIN_COUNTRY is not evaluated.
         without = apply_policy(raw.drop(columns="country"), [0.1] * 5, 0.2, rules)
         self.assertTrue(without.rules_not_evaluated.str.endswith("THIN_COUNTRY").all())
+
+    def test_released_feature_functions_keep_their_output(self):
+        # Saved pipelines call these by name: the champion trained before RB-2.1 needs engineer as it was.
+        x = loans().head(3)[LOAN_INPUTS].assign(
+            issued_amount=[1200, 1200, 1200], initial_loan_duration=[12, 12, 12], initial_interest_rate=[0.12, 0, 0.12]
+        )
+        x["combined_income"] = [1000.0, 1000.0, 0.5]
+        old, new = engineer(x), engineer_v2(x)
+        self.assertEqual(old.issue_month.tolist(), x.loan_issued_at.dt.month.tolist())
+        annuity = 1200 * 0.01 / (1 - 1.01**-12)
+        np.testing.assert_allclose(old.payment_to_income[:2], [annuity / 1000, 0.1])
+        self.assertEqual(old.combined_income.iloc[2], 0.5)
+        self.assertNotIn("issue_month", new)
+        np.testing.assert_allclose(new.payment_to_income[:2], [0.1, 0.1])
+        self.assertTrue(np.isnan(new.combined_income.iloc[2]))
+        self.assertEqual(new.term_band.tolist(), ["<=12"] * 3)
 
     def test_cohort(self):
         raw = loans()
