@@ -19,7 +19,14 @@ from typing import Any, Protocol
 
 from app.prediction_metrics import FeatureBaseline, MonitoringBaseline, PredictionMetrics
 from app.rules import RuleSet, decide, evaluate_rules, load_rule_set
-from app.schemas import ModelInfo, PredictionRequest, PredictionResponse
+from app.schemas import (
+    BondoraFourFeatureResponse,
+    BondoraPredictionRequest,
+    BondoraPredictionResponse,
+    ModelInfo,
+    PredictionRequest,
+    PredictionResponse,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -215,6 +222,77 @@ class TrainedModel:
         return ModelScore(probability=probability, model_version=self.version)
 
 
+def validate_bondora_features(features: dict[str, Any], include_rating: bool) -> None:
+    errors = []
+    for column in ("issued_amount", "initial_loan_duration", "initial_interest_rate"):
+        value = features.get(column)
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not isfinite(value) or value <= 0:
+            errors.append(f"{column}: must be a positive finite number")
+    columns = ("country", "customer_risk_rating") if include_rating else ("country",)
+    for column in columns:
+        value = features.get(column)
+        if not isinstance(value, str) or not value.strip():
+            errors.append(f"{column}: must be a non-empty string")
+    if errors:
+        raise InvalidFeaturesError(errors)
+
+
+class BondoraPredictionService:
+    """Bondora PD12 scoring without the German Credit application policy rules."""
+
+    def __init__(self, model_path: Path, calibration_path: Path) -> None:
+        from ml.bondora_pipeline import BondoraPredictionPipeline
+
+        self.pipeline = BondoraPredictionPipeline.from_files(model_path, calibration_path)
+        self.version = "bondora-ratingwise-v1"
+
+    def predict(self, request: BondoraPredictionRequest) -> BondoraPredictionResponse:
+        import pandas as pd
+
+        validate_bondora_features(request.features, include_rating=True)
+        try:
+            predictions = self.pipeline.predict_probabilities(pd.DataFrame([request.features]))
+        except (ValueError, TypeError) as exc:
+            raise InvalidFeaturesError([str(exc)]) from exc
+        row = predictions.iloc[0]
+        return BondoraPredictionResponse(
+            raw_pd12=float(row["raw_pd12"]),
+            calibrated_pd12=float(row["calibrated_pd12"]),
+            calibration_method=str(row["calibration_method"]),
+            model_version=self.version,
+        )
+
+    def get_info(self) -> ModelInfo:
+        return ModelInfo(ready=True, name="CatBoost Bondora PD12", version=self.version)
+
+
+class BondoraFourFeatureService:
+    """XGBoost with the original training preprocessing and native model format."""
+
+    def __init__(self, model_path: Path, preprocessing_path: Path) -> None:
+        import xgboost as xgb
+
+        self.preprocessing = json.loads(preprocessing_path.read_text(encoding="utf-8"))
+        self.model = xgb.Booster()
+        self.model.load_model(model_path)
+
+    def predict(self, request: BondoraPredictionRequest) -> BondoraFourFeatureResponse:
+        import numpy as np
+        import xgboost as xgb
+
+        features = request.features
+        validate_bondora_features(features, include_rating=False)
+        numeric = np.array([[features[name] for name in self.preprocessing["features"][:3]]], dtype=float)
+        numeric = (numeric - self.preprocessing["mean"]) / self.preprocessing["scale"]
+        country = features["country"].strip()
+        one_hot = np.array([[float(country == item) for item in self.preprocessing["countries"]]])
+        probability = float(self.model.predict(xgb.DMatrix(np.column_stack((numeric, one_hot))))[0])
+        return BondoraFourFeatureResponse(probability=probability, model_version="bondora-xgboost-4-v1")
+
+    def get_info(self) -> ModelInfo:
+        return ModelInfo(ready=True, name="XGBoost Bondora 4 biến", version="bondora-xgboost-4-v1")
+
+
 def mock_enabled() -> bool:
     return os.getenv("MOCK_MODEL", "false").strip().lower() == "true"
 
@@ -222,6 +300,24 @@ def mock_enabled() -> bool:
 def model_dir() -> Path:
     configured = os.getenv("MODEL_DIR", "").strip()
     return Path(configured) if configured else DEFAULT_MODEL_DIR
+
+
+def create_bondora_service() -> BondoraPredictionService:
+    default_dir = Path(__file__).resolve().parent / "bondora_assets"
+    model_path = Path(os.getenv("BONDORA_MODEL_PATH", str(default_dir / "bondora_catboost_rating.cbm")))
+    calibration_path = Path(os.getenv(
+        "BONDORA_CALIBRATION_PATH", str(default_dir / "ratingwise_calibrators.json")
+    ))
+    return BondoraPredictionService(model_path, calibration_path)
+
+
+def create_bondora_four_feature_service() -> BondoraFourFeatureService:
+    asset_dir = Path(__file__).resolve().parent / "bondora_assets"
+    model = Path(os.getenv("BONDORA_XGB_MODEL_PATH", str(asset_dir / "xgboost_4_features.ubj")))
+    preprocessing = Path(os.getenv(
+        "BONDORA_XGB_PREPROCESSING_PATH", str(asset_dir / "xgboost_4_features_preprocessing.json")
+    ))
+    return BondoraFourFeatureService(model, preprocessing)
 
 
 def create_model() -> ModelAdapter:

@@ -6,6 +6,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 WORKBOOK = ROOT / "data" / "loan_dataset_investor.xlsx"
 OUTPUT = ROOT / "reports" / "investor_results"
+REVIEW_MODEL_DIR = ROOT / "models" / "investor_review"
+REVIEW_OUTPUT = ROOT / "reports" / "investor_review"
 LOAN_TARGET = "has_default_within_12_months"
 DATE = "loan_issued_at"
 START = datetime(2023, 10, 1)

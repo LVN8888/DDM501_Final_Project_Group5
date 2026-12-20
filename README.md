@@ -86,9 +86,39 @@ including rating G when present. The ROC and precision–recall comparison is sa
 `reports/investor_results/figures/catboost_vs_logistic.png`. The selected model and
 aggregate reports are bundled next to the results directory.
 
+### Investor CatBoost backtest
+
+```powershell
+python -m ml.investor.run --backtest --output reports/investor_backtest
+```
+
+The backtest uses the five chronological validation windows in the oldest 80% of labeled loans.
+Each CatBoost fit uses loans that reached 12 months by the start of the validation window.
+`backtest_folds.csv` records which folds could be scored and their average precision and recall
+at the top 5%, 10% and 20% of scores. `backtest_summary.csv` reports mean AP across scored folds
+and recall based on the total defaults caught and total defaults across those folds. The review
+percentages are quotas applied separately to each validation window.
+
+### Investor batch review
+
+```powershell
+python -m ml.investor.run --review-batch incoming.csv --output reports/investor_review
+```
+
+The batch job loads the selected 24-month CatBoost bundle from
+`models/investor_review/investor_credit_risk.joblib`. Use `--review-model-dir` to point to the
+directory containing a trusted copy of the selected bundle. The input is a CSV or an XLSX workbook
+with a `Loan Dataset` sheet. Supply the [Investor input columns](ml/investor/config.py), with an
+optional `loan_id` to carry into the queue. The job only reads model features when calculating PD12.
+
+`review_queue.csv` lists the highest-risk `floor(0.10 × batch size)` records in descending PD12
+order. Original input order breaks ties. `input_row` starts at 2 for the first data record. Each file
+passed to `--review-batch` defines one batch. Use a separate output directory for each batch you
+want to retain.
+
 ## Model release
 
-The retraining pipeline trains, compares and promotes models (see [Automated retraining](#automated-retraining-investor-model)). Git holds only `models/investor/manifest.json`: the R2 key and sha256 of the `@champion` bundle, its data version and its metrics. Model files are never committed (`models/.gitignore`).
+The retraining pipeline trains, compares and promotes models (see [Automated retraining](#automated-retraining-investor-model)). Git holds only `models/investor/manifest.json`: the R2 key and sha256 of the `@champion` bundle, its data version and its metrics. Model files are never committed (`models/.gitignore`). The separate Bondora evaluation bundle is stored in `app/bondora_assets/`.
 
 A model reaches the API only through the promotion PR:
 
@@ -171,6 +201,33 @@ The Streamlit interface calls `/health`, `/model/info`, and `/predict`. Its form
 the seven loan fields: issue date, amount in EUR, term in months, yearly interest rate in percent, monthly income
 (or "Chưa rõ thu nhập", which sends no income), country and risk rating. It shows the probability of default, the
 decision with its reasons, and the rule set version.
+
+The interface also offers **Bondora PD12**, using the CatBoost model trained on loans already
+disbursed and the calibration selected separately for each rating. Enter the issued amount, initial
+term in months, initial interest rate in percent, country, and risk rating at origination. The
+interface calls `POST /bondora/predict` and displays raw and calibrated 12-month default
+probabilities. This path does not apply the credit rule set. Rating G remained
+underpredicted on the experiment's test period after calibration.
+
+When the rating is unknown, select **Không biết rating**. The interface calls
+`POST /bondora/predict-without-rating` with the four remaining origination features. This uses the
+original XGBoost model without rating-wise calibration. On the same 48,874-loan test, its AUC was
+0.5940 and Brier score 0.0849, while the rating-calibrated CatBoost had AUC 0.6907 and Brier
+0.0728. The test was used in prior experiments. The difference includes both the model and rating.
+
+The API expects the interest rate as a fraction, such as `0.15` for 15%, and country names as in
+the training data, such as `Estonia`. The interface converts the displayed percentage to a fraction.
+Earlier interface examples used `15` and `EE`, so their displayed PD values should be disregarded.
+The XGBoost booster uses native UBJSON with the original numeric scaling and country encoding stored
+as JSON, avoiding a cross-version scikit-learn pickle during serving.
+
+The API loads `app/bondora_assets/bondora_catboost_rating.cbm` and
+`app/bondora_assets/ratingwise_calibrators.json`. Set `BONDORA_MODEL_PATH` and
+`BONDORA_CALIBRATION_PATH` to override these paths. The Bondora model bundle is shipped with the
+API image and requires the ML dependencies in `requirements-ml.txt`. If loading fails, the endpoint
+returns 503. Input validation failures return 422. The pipeline and rationale are documented in
+`reports/bondora_personal/catboost_ratingwise_calibration/README.md`.
+
 From the repository root in PowerShell, install the interface dependencies and start FastAPI in mock mode.
 
 ```powershell

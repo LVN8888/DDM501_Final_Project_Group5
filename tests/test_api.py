@@ -8,8 +8,8 @@ from unittest.mock import patch
 
 from prometheus_client.parser import text_string_to_metric_families
 
-from app.main import app, get_prediction_service
-from app.schemas import ModelInfo
+from app.main import app, get_bondora_service, get_prediction_service
+from app.schemas import BondoraPredictionResponse, ModelInfo
 from app.service import (
     InvalidFeaturesError,
     MockModel,
@@ -97,9 +97,11 @@ class ValidatingModel(FakeModel):
 class ApiTests(unittest.TestCase):
     def setUp(self):
         app.dependency_overrides[get_prediction_service] = lambda: PredictionService(UnconfiguredModel())
+        get_bondora_service.cache_clear()
 
     def tearDown(self):
         app.dependency_overrides.clear()
+        get_bondora_service.cache_clear()
 
     def scrape_metrics(self):
         status, body = asyncio.run(request("GET", "/metrics"))
@@ -212,6 +214,41 @@ class ApiTests(unittest.TestCase):
         status, body = asyncio.run(request("POST", "/predict", {"features": {"example": 1}}))
         self.assertEqual(status, 200)
         self.assertEqual(body, policy_body("test", ALL_NOT_EVALUATED))
+
+    def test_bondora_prediction_returns_raw_and_rating_calibrated_pd12(self):
+        class BondoraStub:
+            def predict(self, request_body):
+                self.features = request_body.features
+                return BondoraPredictionResponse(
+                    raw_pd12=0.13, calibrated_pd12=0.20, calibration_method="sigmoid",
+                    model_version="bondora-ratingwise-v1",
+                )
+
+        with patch("app.main.get_bondora_service", return_value=BondoraStub()):
+            status, body = asyncio.run(request("POST", "/bondora/predict", {"features": {
+                "issued_amount": 1000,
+                "initial_loan_duration": 36,
+                "initial_interest_rate": 15.0,
+                "country": "EE",
+                "customer_risk_rating": "G",
+            }}))
+        self.assertEqual(status, 200)
+        self.assertEqual(body["model_version"], "bondora-ratingwise-v1")
+        self.assertEqual(body["calibration_method"], "sigmoid")
+        self.assertGreater(body["calibrated_pd12"], body["raw_pd12"])
+
+    def test_bondora_prediction_rejects_missing_and_invalid_inputs(self):
+        class BondoraStub:
+            def predict(self, request_body):
+                raise InvalidFeaturesError(["issued_amount: must be a positive finite number"])
+
+        with patch("app.main.get_bondora_service", return_value=BondoraStub()):
+            status, body = asyncio.run(request("POST", "/bondora/predict", {"features": {
+                "issued_amount": -1,
+                "customer_risk_rating": "G",
+            }}))
+        self.assertEqual(status, 422)
+        self.assertIn("issued_amount: must be a positive finite number", body["detail"])
 
     def test_decision_branches(self):
         cases = [

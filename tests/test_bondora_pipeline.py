@@ -60,7 +60,9 @@ class BondoraPredictionPipelineTests(unittest.TestCase):
 
         self.assertEqual(probabilities.shape, (3, 2))
         np.testing.assert_allclose(probabilities.sum(axis=1), 1)
-        np.testing.assert_allclose(probabilities[:, 1], self.pipeline.predict_probabilities(self.features)["calibrated_pd12"])
+        np.testing.assert_allclose(
+            probabilities[:, 1], self.pipeline.predict_probabilities(self.features)["calibrated_pd12"]
+        )
 
     def test_missing_model_feature_is_reported(self):
         with self.assertRaisesRegex(ValueError, "Missing Bondora model inputs: country"):

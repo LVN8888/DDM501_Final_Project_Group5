@@ -10,6 +10,16 @@ def load_loans(source=WORKBOOK):
     return pd.read_excel(source, sheet_name="Loan Dataset", engine="calamine")
 
 
+def issue_dates(values):
+    if pd.api.types.is_numeric_dtype(values):
+        dates = pd.to_datetime(values, unit="D", origin="1899-12-30")
+    else:
+        dates = pd.to_datetime(values, format="mixed", errors="raise")
+    if dates.isna().any():
+        raise ValueError("Missing issue dates")
+    return dates
+
+
 def save_plot(output, name):
     folder = output / "figures"
     folder.mkdir(parents=True, exist_ok=True)

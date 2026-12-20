@@ -1,0 +1,51 @@
+{
+  "features": [
+    "issued_amount",
+    "initial_loan_duration",
+    "initial_interest_rate",
+    "country",
+    "customer_risk_rating"
+  ],
+  "rating_column": "customer_risk_rating",
+  "ratings": {
+    "AA": {
+      "method": "sigmoid",
+      "coefficient": 0.36325712575081015,
+      "intercept": -2.2710688541320696,
+      "input": "logit(raw_probability)"
+    },
+    "A": {
+      "method": "raw"
+    },
+    "B": {
+      "method": "raw"
+    },
+    "C": {
+      "method": "sigmoid",
+      "coefficient": 0.8936182633854329,
+      "intercept": -0.3349602236763114,
+      "input": "logit(raw_probability)"
+    },
+    "D": {
+      "method": "sigmoid",
+      "coefficient": 0.9506785962430796,
+      "intercept": -0.00408516319200519,
+      "input": "logit(raw_probability)"
+    },
+    "E": {
+      "method": "raw"
+    },
+    "F": {
+      "method": "raw"
+    },
+    "G": {
+      "method": "sigmoid",
+      "coefficient": 1.0458557004417621,
+      "intercept": 0.5715073336232394,
+      "input": "logit(raw_probability)"
+    }
+  },
+  "fit_period": "out-of-fold predictions from January-May 2024",
+  "selection_period": "April-May 2024",
+  "selection_metric": "Brier score, then log loss, then simpler method on ties"
+}

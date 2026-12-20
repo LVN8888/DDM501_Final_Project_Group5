@@ -3,17 +3,12 @@
 import pandas as pd
 
 from .config import DATE, LOAN_TARGET, START
-from .data import select_fields
+from .data import issue_dates, select_fields
 
 
 def prepare_loans(raw):
     df = select_fields(raw)
-    if pd.api.types.is_numeric_dtype(df[DATE]):
-        df[DATE] = pd.to_datetime(df[DATE], unit="D", origin="1899-12-30")
-    else:
-        df[DATE] = pd.to_datetime(df[DATE], errors="raise")
-    if df[DATE].isna().any():
-        raise ValueError("Missing issue dates")
+    df[DATE] = issue_dates(df[DATE])
     labeled = df.dropna(subset=[LOAN_TARGET]).rename(columns={LOAN_TARGET: "risk"})
     labeled["risk"] = labeled["risk"].astype("int8")
 

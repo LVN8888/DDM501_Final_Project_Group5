@@ -9,7 +9,13 @@ import requests
 import streamlit as st
 from pydantic import ValidationError
 
-from app.schemas import TRAINED_MODEL_FEATURES_EXAMPLE, ModelInfo, PredictionResponse
+from app.schemas import (
+    TRAINED_MODEL_FEATURES_EXAMPLE,
+    BondoraFourFeatureResponse,
+    BondoraPredictionResponse,
+    ModelInfo,
+    PredictionResponse,
+)
 
 DEFAULT_API_URL = os.environ.get("CREDIT_API_URL", "http://127.0.0.1:8000").strip().rstrip("/")
 
@@ -85,7 +91,7 @@ def loan_fields() -> dict[str, Any]:
     return features
 
 
-def show_api_status(api_url: str) -> str | None:
+def show_api_status(api_url: str, bondora: bool = False) -> str | None:
     with st.sidebar:
         st.subheader("Kết nối")
         st.button("Kiểm tra kết nối", icon=":material/refresh:", width="stretch")
@@ -111,6 +117,22 @@ def show_api_status(api_url: str) -> str | None:
 
         st.success("API đang hoạt động")
         st.divider()
+        if bondora:
+            for label, path in (
+                ("CatBoost 5 biến", "/bondora/model/info"),
+                ("XGBoost 4 biến", "/bondora/model-without-rating/info"),
+            ):
+                try:
+                    response = requests.get(f"{api_url}{path}", timeout=10)
+                    response.raise_for_status()
+                    model = ModelInfo.model_validate(response.json())
+                    if model.ready:
+                        st.success(f"{label} đã sẵn sàng")
+                    else:
+                        st.warning(f"{label} chưa sẵn sàng")
+                except (requests.RequestException, ValidationError):
+                    st.warning(f"{label} chưa sẵn sàng")
+            return
         try:
             response = requests.get(f"{api_url}/model/info", timeout=3)
             response.raise_for_status()
@@ -163,6 +185,107 @@ def predict(features: dict[str, Any], api_url: str) -> None:
     st.session_state["prediction"] = (payload, result, api_url)
 
 
+def render_bondora_form(api_url: str) -> None:
+    st.caption(
+        "Ước lượng xác suất vỡ nợ trong 12 tháng cho khoản vay Bondora đã giải ngân, "
+        "dựa trên thông tin tại thời điểm giải ngân."
+    )
+    with st.form("bondora_applicant", border=True):
+        left, right = st.columns(2)
+        with left:
+            issued_amount = st.number_input("Số tiền giải ngân", min_value=0.01, value=1000.0, step=100.0)
+            initial_interest_rate = st.number_input(
+                "Lãi suất ban đầu (%)", min_value=0.01, value=15.0, step=0.5
+            )
+            country = st.selectbox("Quốc gia", ["Estonia", "Finland", "Spain", "Latvia", "Netherlands"], format_func={
+                "Estonia": "Estonia", "Finland": "Phần Lan", "Spain": "Tây Ban Nha",
+                "Latvia": "Latvia", "Netherlands": "Hà Lan",
+            }.__getitem__)
+        with right:
+            initial_loan_duration = st.number_input(
+                "Kỳ hạn ban đầu (tháng)", min_value=1, value=36, step=1
+            )
+            customer_risk_rating = st.selectbox(
+                "Xếp hạng rủi ro Bondora khi giải ngân",
+                ["Không biết rating", "AA", "A", "B", "C", "D", "E", "F", "G"],
+                index=None,
+                placeholder="Chọn rating hoặc Không biết rating",
+                help=(
+                    "Chọn mã xếp hạng đã có trong dữ liệu khoản vay Bondora. "
+                    "AA là nhóm rủi ro tương đối thấp nhất và G là nhóm cao nhất trong thang này."
+                ),
+            )
+            st.caption(
+                "Chọn rating Bondora tại thời điểm giải ngân nếu có. Nếu không biết, chọn Không biết rating "
+                "để dùng XGBoost 4 biến. Thứ tự rủi ro tương đối tăng từ AA đến G."
+            )
+        submitted = st.form_submit_button(
+            "Ước lượng PD12", type="primary", icon=":material/arrow_forward:", width="stretch"
+        )
+
+    if not submitted:
+        return
+    if customer_risk_rating is None:
+        st.error(
+            "Chọn rating Bondora có sẵn hoặc chọn Không biết rating để tiếp tục."
+        )
+        return
+    features = {
+        "issued_amount": issued_amount,
+        "initial_loan_duration": initial_loan_duration,
+        "initial_interest_rate": initial_interest_rate / 100,
+        "country": country,
+    }
+    has_rating = customer_risk_rating != "Không biết rating"
+    if has_rating:
+        features["customer_risk_rating"] = customer_risk_rating
+    endpoint = "/bondora/predict" if has_rating else "/bondora/predict-without-rating"
+    try:
+        response = requests.post(f"{api_url}{endpoint}", json={"features": features}, timeout=10)
+        if response.status_code == 503:
+            st.error("Model Bondora chưa sẵn sàng trên API.")
+            return
+        if response.status_code == 422:
+            st.error("Thông tin Bondora không hợp lệ.")
+            st.json(response.json())
+            return
+        response.raise_for_status()
+        if has_rating:
+            result = BondoraPredictionResponse.model_validate(response.json())
+        else:
+            result = BondoraFourFeatureResponse.model_validate(response.json())
+    except (requests.RequestException, ValidationError, ValueError):
+        st.error("Không nhận được kết quả PD12 hợp lệ từ API.")
+        return
+
+    st.subheader("Xác suất vỡ nợ trong 12 tháng")
+    if isinstance(result, BondoraFourFeatureResponse):
+        st.metric("XGBoost 4 biến", f"{result.probability:.2%}")
+        st.caption(
+            "Không có rating. Model 4 biến chưa hiệu chỉnh xác suất và có AUC 0,594 trên tập test Bondora."
+        )
+    else:
+        raw_pd12 = result.raw_pd12
+        calibrated_pd12 = result.calibrated_pd12
+        raw_column, calibrated_column = st.columns(2)
+        raw_column.metric("CatBoost gốc", f"{raw_pd12:.2%}")
+        calibrated_column.metric(
+            "Sau hiệu chỉnh theo rating", f"{calibrated_pd12:.2%}", f"{calibrated_pd12 - raw_pd12:+.2%}"
+        )
+        if result.calibration_method == "raw":
+            calibration_description = "Nhóm này giữ xác suất gốc theo lựa chọn trên tập validation."
+        else:
+            calibration_description = "Xác suất đã được hiệu chỉnh theo rating bằng phương pháp chọn trên validation."
+        st.caption(calibration_description)
+    st.info(
+        "Đây là PD12 cho khoản vay đã giải ngân trong nghiên cứu Bondora. "
+        "Kết quả không phải quyết định duyệt hồ sơ vay mới."
+    )
+    with st.expander("Dữ liệu gửi và phản hồi API"):
+        st.code(f"POST {api_url}{endpoint}", language=None)
+        st.json({"request": {"features": features}, "response": result.model_dump()})
+
+
 def probability_chart(probability: float) -> alt.LayerChart:
     ring = (
         alt.Chart(
@@ -210,11 +333,19 @@ def main() -> None:
             .strip()
             .rstrip("/")
         )
-    show_api_status(api_url)
+        product = st.radio(
+            "Bộ mô hình",
+            ["Investor", "Bondora PD12"],
+            help="Bondora dự đoán PD12 từ năm biến có tại thời điểm giải ngân.",
+        )
+    show_api_status(api_url, bondora=product == "Bondora PD12")
 
     st.markdown(":material/account_balance: **CREDIT RISK**  ·  Hệ thống thẩm định tín dụng", anchors=False)
     st.divider()
     st.title("Đánh giá hồ sơ vay")
+    if product == "Bondora PD12":
+        render_bondora_form(api_url)
+        return
     st.caption("Nhập thông tin khách hàng và khoản vay để nhận kết quả phân tích.")
     st.space("small")
 
