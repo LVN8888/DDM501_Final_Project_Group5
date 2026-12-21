@@ -23,6 +23,8 @@ def compare_balancing(pipelines, unweighted, X_train, y_train, cv):
             name = family + " balanced"
             pipelines[name] = clone(pipelines[family]).set_params(model__class_weight="balanced")
             results.append(evaluate_cv(name, pipelines[name], X_train, y_train, cv))
+        if family == "Soft Voting":
+            continue
         name = family + " SMOTENC"
         pipelines[name] = clone(pipelines[family]).set_params(balance=clone(sampler))
         if family == "Logistic":
