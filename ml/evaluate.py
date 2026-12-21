@@ -26,7 +26,6 @@ from sklearn.model_selection import FixedThresholdClassifier
 from ml.config import LABELS, LOAN_INPUTS
 from ml.data import save_plot
 from ml.data_cleaning import RATINGS, clean
-from ml.policy import apply_policy
 
 
 def load_model(output):
@@ -36,7 +35,7 @@ def load_model(output):
     return model, {**bundle, "model": {"file": path.name}}
 
 
-def evaluate(holdout, cleaned, best_model, calibrated_model, winner, thresholds, output, rules):
+def evaluate(holdout, cleaned, best_model, calibrated_model, winner, thresholds, output):
     best_name = winner["Model"]
     features = LOAN_INPUTS
     labels = LABELS
@@ -51,6 +50,7 @@ def evaluate(holdout, cleaned, best_model, calibrated_model, winner, thresholds,
         "Maximum F2": ("f2_prediction", thresholds["f2_threshold"]),
         "Calibrated cost": ("cost_prediction", thresholds["cost_threshold"]),
     }
+
     def with_threshold(cutoff):
         return FixedThresholdClassifier(
             FrozenEstimator(calibrated_model), threshold=cutoff, response_method="predict_proba"
@@ -131,8 +131,6 @@ def evaluate(holdout, cleaned, best_model, calibrated_model, winner, thresholds,
         )
 
     print(summarize_risk("decile"))
-    policy = apply_policy(credit_assessment, credit_assessment["risk_probability"], thresholds["threshold"], rules)
-    credit_assessment[policy.columns] = policy
     mistakes = credit_assessment["actual_risk"] != credit_assessment["predicted_risk"]
     worst = credit_assessment.loc[mistakes].nlargest(20, "error")
 
