@@ -21,7 +21,7 @@ def prepare_loans(raw):
     ordered = labeled.sort_values([DATE, "excel_row"], ignore_index=True)
     eligible = ordered.loc[ordered[DATE] >= START].reset_index(drop=True)
     # Include older labeled loans in the historical summary, excluding the holdout.
-    history = pd.concat([ordered.loc[ordered[DATE] < START], eligible.iloc[:_boundary(eligible)]])
+    history = pd.concat([ordered.loc[ordered[DATE] < START], eligible.iloc[: _boundary(eligible)]])
     print(
         history.groupby(history[DATE].dt.year.rename("year")).agg(
             loans=("risk", "size"),
