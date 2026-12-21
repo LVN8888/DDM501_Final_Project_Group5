@@ -106,6 +106,39 @@ The ZIP includes the rule snapshot as `rule_set.json`. To replay a saved bundle,
 pass the raw loans, calibrated probabilities, `bundle["threshold"]`,
 `RuleSet.model_validate(bundle["rule_set"])` and `bundle["country_loans"]` to `apply_policy`.
 
+## Survival challenger (`survival.py`)
+
+```powershell
+python -m ml.survival            # --register also registers the model in MLflow
+```
+
+The model above learns only from loans whose 12 months have passed. [survival.py](survival.py) follows every
+loan month by month up to the day it is trained, with two exits, default (first missed payment + 90 days)
+and full repayment, so loans younger than a year also count for the months they have run. It reads the same
+seven inputs through the same features; six outcome columns of the workbook only date each loan's exit and
+are dropped before the model sees it. `predict_proba` returns the 12-month default probability, so the
+bundle has the keys of `ml.export` and the API serves it unchanged.
+
+It is evaluated on the same holdout as of its first day (2025-06-24), against the logistic model refitted on
+the loans a live model would have (12-month gap) and on all earlier labeled loans (no gap, outcomes known only
+after that day). Each cost threshold comes from the last validation block. Investor loans, workbook of
+2026-10-22:
+
+| Model, as of 2025-06-24 | Loans | AP | ROC-AUC | Brier | Cost (3 × FN + FP) | EUR result |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Survival | 251,812 | 0.2166 | 0.7156 | 0.0711 | 14,696 | 17.43M |
+| Logistic, 12-month gap | 75,169 | 0.2084 | 0.7084 | 0.0714 | 14,849 | 17.37M |
+| Logistic, no gap (reference) | 251,812 | 0.2187 | 0.7188 | 0.0712 | 14,775 | 17.41M |
+
+Survival is 0.0081 AP above the gap model (bootstrap 95%: 0.0056 to 0.0107) and above it in each of the five
+holdout months; it recovers about 80% of the gap. As of that day it saw 12,148 defaults and 48,820
+repayments, 5,772 defaults among the 176,643 loans younger than 12 months. Its mean prediction is 7.9% against
+8.3% observed. Evidence and earlier variants: [experiments/survival_backtest.md](../experiments/survival_backtest.md).
+
+The bundle (`reports/survival_results/`) is refitted on every loan up to the snapshot, labeled or not, so it
+has seen the holdout: it is not compared by the retraining gate. Promoting it means uploading it and changing
+`models/investor/manifest.json` by hand. The tables are aggregates; the workbook never leaves the machine.
+
 ## Record runs in MLflow
 
 Set `MLFLOW_TRACKING_URI`, `MLFLOW_TRACKING_USERNAME` and `MLFLOW_TRACKING_PASSWORD` in `.env`
