@@ -56,6 +56,12 @@ class ServingTests(unittest.TestCase):
                 "reason_codes": [],
                 "rules_not_evaluated": [],
                 "rule_set_version": "RB-2.0",
+                "threshold": 0.25,
+                "rule_limits": {
+                    "max_auto_amount": 10000,
+                    "max_auto_term_months": 120,
+                    "high_risk_ratings": ["F", "G", "HR"],
+                },
             },
         )
         self.serve(probability=0.25)  # threshold is 0.25: at the threshold the loan is rejected
