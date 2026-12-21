@@ -18,6 +18,7 @@ from app.rules import RuleSet, load_rule_set
 from ml.config import LOAN_INPUTS, LOAN_TARGET
 from ml.data_cleaning import prepare_loans
 from ml.evaluate import load_model
+from ml.feature_engineering import engineer, engineer_v2
 from ml.policy import apply_policy
 from ml.run import run
 from ml.split import split_loans
@@ -44,23 +45,48 @@ def loans():
 
 class LoanTests(unittest.TestCase):
     def test_policy(self):
-        rules = RuleSet(version="test", max_auto_amount=500, max_auto_term_months=12, high_risk_ratings=["D"])
+        rules = RuleSet(
+            version="test", max_auto_amount=500, max_auto_term_months=12, high_risk_ratings=["D"], min_country_loans=20
+        )
         raw = pd.DataFrame(
             dict(
-                issued_amount=[500, 500, 501, 500],
-                initial_loan_duration=[12, 12, 13, 12],
-                customer_risk_rating=["A", "A", " d ", None],
-                combined_income=[100, 100, np.nan, 100],
+                issued_amount=[500, 500, 501, 500, 500],
+                initial_loan_duration=[12, 12, 13, 12, 12],
+                customer_risk_rating=["A", "A", " d ", None, "A"],
+                combined_income=[100, 100, np.nan, 100, 0.5],
+                country=["Finland", "Finland", "Latvia", "Finland", "Finland"],
             ),
-            index=[4, 2, 1, 3],
+            index=[4, 2, 1, 3, 5],
         )
-        result = apply_policy(raw, [0.1, 0.2, 0.9, 0.1], 0.2, rules)
-        self.assertEqual(result.decision.tolist(), ["approve", "reject", "refer", "approve"])
+        counts = {"FINLAND": 20, "LATVIA": 19}
+        result = apply_policy(raw, [0.1, 0.2, 0.9, 0.1, 0.1], 0.2, rules, counts)
+        self.assertEqual(result.decision.tolist(), ["approve", "reject", "refer", "approve", "refer"])
         self.assertEqual(
-            result.loc[1, "reason_codes"], "HIGH_LOAN_AMOUNT|LONG_TERM_LOAN|HIGH_RISK_RATING|INCOME_UNKNOWN"
+            result.loc[1, "reason_codes"],
+            "HIGH_LOAN_AMOUNT|LONG_TERM_LOAN|HIGH_RISK_RATING|INCOME_UNKNOWN|THIN_COUNTRY",
         )
+        self.assertEqual(result.loc[5, "reason_codes"], "INCOME_UNKNOWN")  # below 1 EUR: not declared
         self.assertEqual(result.loc[3, "rules_not_evaluated"], "HIGH_RISK_RATING")
         self.assertTrue(result.rule_set_version.eq("test").all())
+        # Without training counts (or a country column) THIN_COUNTRY is not evaluated.
+        without = apply_policy(raw.drop(columns="country"), [0.1] * 5, 0.2, rules)
+        self.assertTrue(without.rules_not_evaluated.str.endswith("THIN_COUNTRY").all())
+
+    def test_released_feature_functions_keep_their_output(self):
+        # Saved pipelines call these by name: the champion trained before RB-2.1 needs engineer as it was.
+        x = loans().head(3)[LOAN_INPUTS].assign(
+            issued_amount=[1200, 1200, 1200], initial_loan_duration=[12, 12, 12], initial_interest_rate=[0.12, 0, 0.12]
+        )
+        x["combined_income"] = [1000.0, 1000.0, 0.5]
+        old, new = engineer(x), engineer_v2(x)
+        self.assertEqual(old.issue_month.tolist(), x.loan_issued_at.dt.month.tolist())
+        annuity = 1200 * 0.01 / (1 - 1.01**-12)
+        np.testing.assert_allclose(old.payment_to_income[:2], [annuity / 1000, 0.1])
+        self.assertEqual(old.combined_income.iloc[2], 0.5)
+        self.assertNotIn("issue_month", new)
+        np.testing.assert_allclose(new.payment_to_income[:2], [0.1, 0.1])
+        self.assertTrue(np.isnan(new.combined_income.iloc[2]))
+        self.assertEqual(new.term_band.tolist(), ["<=12"] * 3)
 
     def test_cohort(self):
         raw = loans()
@@ -102,8 +128,20 @@ class LoanTests(unittest.TestCase):
                 set(baseline), {"issued_amount", "initial_loan_duration", "initial_interest_rate", "combined_income"}
             )
             self.assertTrue(all(stats["stddev"] > 0 for stats in baseline.values()))
+            train, _ = split_loans(prepare_loans(raw))
+            self.assertEqual(bundle["country_loans"], train.country.str.upper().value_counts().to_dict())
+            # The 12-month gap evaluation refits on the loans issued a year before the holdout.
+            gap = pd.read_csv(output / "gap_evaluation.csv").iloc[0]
+            cutoff = test.loan_issued_at.min() - pd.DateOffset(months=12)
+            self.assertEqual(gap.train_rows, (train.loan_issued_at < cutoff).sum())
+            self.assertAlmostEqual(gap.ap, report["gap_ap"])
+            self.assertTrue(0 < report["gap_ap"] <= 1)
+            # The model does not read the rate: changing it leaves every probability unchanged.
+            np.testing.assert_allclose(
+                scores, bundle["model"].predict_proba(test[LOAN_INPUTS].assign(initial_interest_rate=0.3))[:, 1]
+            )
             self.assertAlmostEqual(
-                bundle["monitoring"]["approval_rate"], float(np.mean(scores < bundle["threshold"]))
+                bundle["monitoring"]["approval_rate"], float(np.mean(scores < bundle["cost_threshold"]))
             )
             self.assertEqual(report["stages"]["F1"]["rows"], len(test))
             comparison = pd.read_csv(output / "model_comparison.csv")
@@ -120,6 +158,9 @@ class LoanTests(unittest.TestCase):
                 self.assertEqual(summary.loans.sum(), len(test))
                 self.assertEqual(summary.loc["refer", "loans"], test.combined_income.isna().sum())
                 self.assertEqual(summary.model_flagged.sum(), (scores >= bundle["threshold"]).sum())
+                self.assertIn("gap_evaluation.csv", archive.namelist())
+            cost = report["stages"]["Calibrated cost"]
+            self.assertEqual(cost["cost"], 3 * cost["false_negatives"] + cost["false_positives"])
             self.assertEqual(bundle["target_recall"], 0.60)
             for rule, key in [("Screening", "threshold"), ("Maximum F2", "f2_threshold"), ("F1", "f1_threshold")]:
                 stage = report["stages"][rule]

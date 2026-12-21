@@ -16,6 +16,7 @@ import urllib.request
 from datetime import UTC, datetime
 from pathlib import Path
 
+from ml.config import COST_RATIO
 from ml.tracking import REGISTERED_MODEL
 from pipeline.datasets import DATASETS
 
@@ -30,6 +31,7 @@ ROWS = (
     ("False negatives", "false_negatives", 0),
     ("False positives", "false_positives", 0),
     ("Cost", "cost", 0),
+    ("EUR result", "eur", 0),
 )
 
 
@@ -71,15 +73,16 @@ def pr_body(result: dict, run_url: str, mlflow_url: str) -> str:
         f"- MLflow model version {result['mlflow_model_version']} (alias `@challenger`)",
         "",
         "Both models are scored on the same holdout, the newest 20% of the data version "
-        f"({challenger['rows']} loans). Cost = 5 × false negatives + false positives.",
+        f"({challenger['rows']} loans). Cost = {COST_RATIO} × false negatives + false positives.",
         "",
         "| Metric | Champion | Challenger | Delta |",
         "|---|---|---|---|",
     ]
     for label, key, digits in ROWS:
-        old = champion[key] if champion else None
-        delta = None if old is None else challenger[key] - old
-        cells = (_cell(old, digits), _cell(challenger[key], digits), _cell(delta, digits, sign=True))
+        old = champion.get(key) if champion else None
+        new = challenger.get(key)  # results written before a metric existed lack it
+        delta = None if old is None or new is None else new - old
+        cells = (_cell(old, digits), _cell(new, digits), _cell(delta, digits, sign=True))
         lines.append(f"| {label} | {' | '.join(cells)} |")
     if champion is None:
         lines += ["", "There is no champion yet, so this model is proposed without a comparison."]

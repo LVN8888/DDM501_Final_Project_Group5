@@ -43,22 +43,22 @@ class ServingTests(unittest.TestCase):
         status, info = asyncio.run(request("GET", "/model/info"))
         self.assertEqual((status, info), (200, {"ready": True, "name": "Logistic SMOTENC", "version": VERSION}))
 
-    def test_applicant_is_scored_with_the_screening_threshold(self):
-        self.serve(probability=0.2)  # below threshold (0.25) even though at cost_threshold (0.2)
+    def test_applicant_is_scored_with_the_cost_threshold(self):
+        self.serve(probability=0.1)
         status, body = self.predict()
         self.assertEqual(status, 200)
         self.assertEqual(
             body,
             {
-                "probability": 0.2,
+                "probability": 0.1,
                 "model_version": VERSION,
                 "decision": "approve",
                 "reason_codes": [],
                 "rules_not_evaluated": [],
-                "rule_set_version": "RB-2.0",
+                "rule_set_version": "RB-2.1",
             },
         )
-        self.serve(probability=0.25)  # threshold is 0.25: at the threshold the loan is rejected
+        self.serve(probability=0.2)  # cost_threshold is 0.2: at the threshold the loan is rejected
         self.assertEqual(self.predict()[1]["decision"], "reject")
 
     def test_the_model_gets_one_typed_row(self):
@@ -73,11 +73,32 @@ class ServingTests(unittest.TestCase):
 
     def test_unknown_income_is_imputed_and_referred(self):
         self.serve(probability=0.1)
-        for changes in ({"combined_income": None}, {"combined_income": ...}):
+        # Below 1 EUR means "not declared": imputed and referred like a missing income, not refused.
+        for changes in (
+            {"combined_income": None},
+            {"combined_income": ...},
+            {"combined_income": 0},
+            {"combined_income": 0.5},
+            {"combined_income": 1e-320},
+        ):
             with self.subTest(changes=changes):
                 status, body = self.predict(**changes)
                 self.assertEqual(status, 200)
                 self.assertEqual((body["decision"], body["reason_codes"]), ("refer", ["INCOME_UNKNOWN"]))
+                self.assertTrue(np.isnan(ConstantProbability.last_frame.combined_income.iloc[0]))
+
+    def test_a_country_with_few_training_loans_is_referred(self):
+        self.serve(probability=0.1)
+        status, body = self.predict(country="Estonia")
+        self.assertEqual(status, 200)
+        self.assertEqual((body["decision"], body["reason_codes"]), ("refer", ["THIN_COUNTRY"]))
+
+    def test_a_bundle_without_country_counts_does_not_evaluate_thin_country(self):
+        self.serve(probability=0.1, country_loans=False)
+        status, body = self.predict(country="Estonia")
+        self.assertEqual(status, 200)
+        self.assertEqual(body["decision"], "approve")
+        self.assertEqual(body["rules_not_evaluated"], ["THIN_COUNTRY"])
 
     def test_rule_hits_refer_whatever_the_score(self):
         self.serve(probability=0.9)
@@ -103,7 +124,7 @@ class ServingTests(unittest.TestCase):
             "issued_amount": [..., 0, -5, "2500", True, float("nan"), 1e308, 1_000_001],
             "initial_loan_duration": [..., 0, 181, 36.5, "36"],
             "initial_interest_rate": [..., 0, 1, 1.5, -0.1],
-            "combined_income": [0, -1, "high", float("inf"), 0.5, 1e-320],
+            "combined_income": [-1, "high", float("inf")],
             "country": [..., "", "Germany", 3],
             "customer_risk_rating": [..., "Z", None],
         }
@@ -113,7 +134,7 @@ class ServingTests(unittest.TestCase):
                     status, body = self.predict(**{field: value})
                     self.assertEqual(status, 422)
                     self.assertEqual(body["detail"]["code"], "INCOMPLETE_APPLICATION")
-                    self.assertEqual(body["detail"]["rule_set_version"], "RB-2.0")
+                    self.assertEqual(body["detail"]["rule_set_version"], "RB-2.1")
                     errors = body["detail"]["errors"]
                     self.assertEqual(len(errors), 1, errors)
                     self.assertTrue(errors[0].startswith(f"{field}: "), errors)
@@ -133,7 +154,7 @@ class ServingTests(unittest.TestCase):
         model = self.serve()
         baseline = baseline_for(model)
         self.assertEqual(baseline.model_version, VERSION)
-        self.assertEqual(baseline.decision_threshold, 0.25)
+        self.assertEqual(baseline.decision_threshold, 0.2)
         self.assertEqual(baseline.approval_rate, 0.7)
         self.assertEqual(baseline.numeric_features["issued_amount"].stddev, 1000.0)
 
@@ -187,6 +208,7 @@ class RealBundleTests(unittest.TestCase):
             expected = bundle["model"].predict_proba(pd.DataFrame([features], columns=LOAN_INPUTS))[0, 1]
             self.assertAlmostEqual(model.predict(features).probability, expected)
             self.assertEqual(model.levels["country"], ["Estonia", "Finland"])
+            self.assertEqual(set(model.country_loans), {"ESTONIA", "FINLAND"})
 
 
 if __name__ == "__main__":

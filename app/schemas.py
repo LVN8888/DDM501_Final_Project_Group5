@@ -35,8 +35,8 @@ class PredictionRequest(BaseModel):
             "Loan application. The investor model requires loan_issued_at (ISO date, 1990-2100), "
             "issued_amount (EUR, > 0 and <= 1,000,000), "
             "initial_loan_duration (whole months, 1-180), initial_interest_rate (fraction, 0-1), country and "
-            "customer_risk_rating (levels seen in training); combined_income (EUR, >= 1) may be null. Rule set RB-2.0 "
-            "reads the same fields."
+            "customer_risk_rating (levels seen in training); combined_income (EUR, >= 0) may be null, and below 1 "
+            "counts as not declared. The model does not use the interest rate. Rule set RB-2.1 reads the same fields."
         ),
         examples=[TRAINED_MODEL_FEATURES_EXAMPLE],
     )
@@ -47,18 +47,22 @@ class PredictionResponse(BaseModel):
     model_version: str = Field(description="Version of the model that produced the prediction.")
     decision: Literal["approve", "reject", "refer"] = Field(
         description=(
-            "Policy decision (rule set RB-2.0): refer to a credit officer when any reason code fired; otherwise "
-            "approve when the probability is below the model's screening threshold, and reject at or above it."
+            "Policy decision (rule set RB-2.1): refer to a credit officer when any reason code fired; otherwise "
+            "approve when the probability is below the model's cost threshold, and reject at or above it."
         )
     )
     reason_codes: list[str] = Field(
         description=(
             "Codes of the rules that fired, in rule order: HIGH_LOAN_AMOUNT, LONG_TERM_LOAN, HIGH_RISK_RATING, "
-            "INCOME_UNKNOWN. Each sends the application to a credit officer."
+            "INCOME_UNKNOWN (income null, absent or below 1 EUR), THIN_COUNTRY (country with fewer training loans "
+            "than the rule set's min_country_loans). Each sends the application to a credit officer."
         )
     )
     rules_not_evaluated: list[str] = Field(
-        description="Codes of the rules whose fields were missing or not usable (only possible in mock mode)."
+        description=(
+            "Codes of the rules whose fields were missing or not usable (only possible in mock mode), and "
+            "THIN_COUNTRY when the model carries no training counts per country (mock mode, bundles before RB-2.1)."
+        )
     )
     rule_set_version: str = Field(description="Version of the rule set that made the decision.")
 

@@ -44,7 +44,13 @@ class ConstantProbability:
         return np.column_stack([1 - p, p])
 
 
-def write_model_dir(directory: Path, *, probability=0.1, levels=True, monitoring=True, version=VERSION) -> Path:
+# Training loans per country: Estonia has too few for the model, so THIN_COUNTRY refers it.
+COUNTRY_LOANS = {"FINLAND": 5000, "ESTONIA": 150}
+
+
+def write_model_dir(
+    directory: Path, *, probability=0.1, levels=True, monitoring=True, country_loans=True, version=VERSION
+) -> Path:
     bundle = dict(
         model=ConstantProbability(probability),
         threshold=0.25,
@@ -58,6 +64,8 @@ def write_model_dir(directory: Path, *, probability=0.1, levels=True, monitoring
         bundle["levels"] = LEVELS
     if monitoring:
         bundle["monitoring"] = MONITORING
+    if country_loans:
+        bundle["country_loans"] = COUNTRY_LOANS
     directory.mkdir(parents=True, exist_ok=True)
     joblib.dump(bundle, directory / "investor_credit_risk.joblib")
     manifest = {"model_version": version, "model_key": f"pipeline/investor/models/{version}/x", "sha256": "0" * 64}

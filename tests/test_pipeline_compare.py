@@ -35,7 +35,7 @@ class ScoreTests(unittest.TestCase):
         _, holdout = split_loans(prepare_loans(raw))
         result = score(bundle["model"], report["cost_threshold"], holdout)
         stage = report["stages"]["Calibrated cost"]
-        for key in ("rows", "false_negatives", "false_positives", "cost"):
+        for key in ("rows", "false_negatives", "false_positives", "cost", "eur"):
             self.assertEqual(result[key], stage[key], key)
         for key in ("ap", "auc", "precision", "recall"):
             self.assertAlmostEqual(result[key], stage[key], places=12, msg=key)

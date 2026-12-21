@@ -4,6 +4,7 @@ import joblib
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
+from sklearn.base import clone
 from sklearn.calibration import CalibrationDisplay
 from sklearn.frozen import FrozenEstimator
 from sklearn.metrics import (
@@ -23,10 +24,10 @@ from sklearn.metrics import (
 )
 from sklearn.model_selection import FixedThresholdClassifier
 
-from ml.config import LABELS, LOAN_INPUTS
+from ml.config import COST_RATIO, DATE, GAP_MONTHS, LABELS, LOAN_INPUTS
 from ml.data import save_plot
-from ml.data_cleaning import RATINGS, clean
-from ml.policy import apply_policy
+from ml.data_cleaning import RATINGS, clean, country_counts
+from ml.policy import apply_policy, eur_result
 
 
 def load_model(output):
@@ -36,7 +37,27 @@ def load_model(output):
     return model, {**bundle, "model": {"file": path.name}}
 
 
-def evaluate(holdout, cleaned, best_model, calibrated_model, winner, thresholds, output, rules):
+def gap_evaluation(best_model, train, holdout):
+    """Holdout ranking of the selected pipeline refitted only on loans issued GAP_MONTHS before the holdout.
+
+    A live model's newest outcome is a year old; the holdout itself trains up to the day before its first loan,
+    so it is optimistic (by 0.011 to 0.014 AP on the investor loans, docs/data-issues.md). AP and ROC-AUC rank,
+    so the calibration, which keeps the order, is not refitted.
+    """
+    cutoff = holdout[DATE].min() - pd.DateOffset(months=GAP_MONTHS)
+    past = train.loc[train[DATE] < cutoff]
+    y_test = holdout["risk"].to_numpy()
+    row = dict(gap_months=GAP_MONTHS, train_to=str(cutoff.date()), train_rows=len(past), rows=len(y_test))
+    if past["risk"].nunique() < 2 or len(np.unique(y_test)) < 2:
+        print("Too few loans before", cutoff.date(), "for the gap evaluation")
+        return dict(row, ap=np.nan, auc=np.nan)
+    prob = clone(best_model).fit(past[LOAN_INPUTS], past["risk"].to_numpy()).predict_proba(holdout[LOAN_INPUTS])[:, 1]
+    row.update(ap=average_precision_score(y_test, prob), auc=roc_auc_score(y_test, prob))
+    print(f"Holdout AP with a {GAP_MONTHS}-month gap {row['ap']:.4f} ({len(past)} training loans)")
+    return row
+
+
+def evaluate(holdout, cleaned, best_model, calibrated_model, winner, thresholds, output, rules, country_loans=None):
     best_name = winner["Model"]
     features = LOAN_INPUTS
     labels = LABELS
@@ -78,7 +99,8 @@ def evaluate(holdout, cleaned, best_model, calibrated_model, winner, thresholds,
             brier=brier_score_loss(y_test, prob),
             false_negatives=int(fn),
             false_positives=int(fp),
-            cost=int(5 * fn + fp),
+            cost=int(COST_RATIO * fn + fp),
+            eur=eur_result(tn, fn),
         )
 
     zeros = np.zeros(len(y_test))
@@ -131,7 +153,11 @@ def evaluate(holdout, cleaned, best_model, calibrated_model, winner, thresholds,
         )
 
     print(summarize_risk("decile"))
-    policy = apply_policy(credit_assessment, credit_assessment["risk_probability"], thresholds["threshold"], rules)
+    if country_loans is None:
+        country_loans = country_counts(cleaned)
+    policy = apply_policy(
+        credit_assessment, credit_assessment["risk_probability"], thresholds["threshold"], rules, country_loans
+    )
     credit_assessment[policy.columns] = policy
     mistakes = credit_assessment["actual_risk"] != credit_assessment["predicted_risk"]
     worst = credit_assessment.loc[mistakes].nlargest(20, "error")

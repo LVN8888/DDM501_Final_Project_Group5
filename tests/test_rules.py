@@ -1,4 +1,4 @@
-"""Rule set RB-2.0 for investor loans: parameters, reason codes and the decision table."""
+"""Rule set RB-2.1 for investor loans: parameters, reason codes and the decision table."""
 
 import json
 import os
@@ -24,6 +24,9 @@ BASE = {
     "customer_risk_rating": "B",
 }
 AMOUNT, TERM, RATING, INCOME = "HIGH_LOAN_AMOUNT", "LONG_TERM_LOAN", "HIGH_RISK_RATING", "INCOME_UNKNOWN"
+THIN = "THIN_COUNTRY"
+# Training loans per country, as ml.data_cleaning.country_counts writes them into the bundle.
+COUNTS = {"FINLAND": 1000, "ESTONIA": 200, "LATVIA": 199}
 
 
 def write_rule_set(directory: str, **changes) -> Path:
@@ -36,8 +39,9 @@ def write_rule_set(directory: str, **changes) -> Path:
 
 
 class RuleSetTests(unittest.TestCase):
-    def test_rule_set_file_is_rb_2_0(self):
-        self.assertEqual(RULES.version, "RB-2.0")
+    def test_rule_set_file_is_rb_2_1(self):
+        self.assertEqual(RULES.version, "RB-2.1")
+        self.assertEqual(RULES.min_country_loans, 200)
         self.assertEqual(RULES.max_auto_amount, 10000)
         self.assertEqual(RULES.max_auto_term_months, 120)
         self.assertEqual(RULES.high_risk_ratings, ["F", "G", "HR"])
@@ -50,20 +54,22 @@ class RuleSetTests(unittest.TestCase):
                 {"min_age": 18},  # a German-era key
                 {"max_auto_term_months": "120"},
                 {"max_auto_amount": 0},
+                {"min_country_loans": 0},
+                {"min_country_loans": None},
             ):
                 with self.subTest(changes=changes), self.assertRaises(ValidationError):
                     load_rule_set(write_rule_set(directory, **changes))
 
     def test_rule_set_path_env_overrides(self):
         with tempfile.TemporaryDirectory() as directory:
-            path = write_rule_set(directory, version="RB-2.0-test")
+            path = write_rule_set(directory, version="RB-2.1-test")
             with patch.dict(os.environ, {"RULE_SET_PATH": str(path)}):
-                self.assertEqual(load_rule_set().version, "RB-2.0-test")
+                self.assertEqual(load_rule_set().version, "RB-2.1-test")
 
 
 class RuleTests(unittest.TestCase):
     def codes(self, **changes):
-        return evaluate_rules({**BASE, **changes}, RULES)
+        return evaluate_rules({**BASE, **changes}, RULES, COUNTS)
 
     def test_base_applicant_fires_nothing(self):
         self.assertEqual(self.codes(), RuleOutcome(hits=[], not_evaluated=[]))
@@ -80,6 +86,13 @@ class RuleTests(unittest.TestCase):
             (dict(customer_risk_rating="HR"), [RATING]),
             (dict(customer_risk_rating=" f "), [RATING]),
             (dict(combined_income=None), [INCOME]),
+            (dict(combined_income=0), [INCOME]),
+            (dict(combined_income=0.99), [INCOME]),
+            (dict(combined_income=1), []),
+            (dict(country="Estonia"), []),
+            (dict(country="Latvia"), [THIN]),
+            (dict(country=" latvia "), [THIN]),
+            (dict(country="Spain"), [THIN]),  # never seen in training
         ]
         for changes, hits in cases:
             with self.subTest(changes=changes):
@@ -87,17 +100,26 @@ class RuleTests(unittest.TestCase):
 
     def test_absent_income_is_unknown(self):
         features = {key: value for key, value in BASE.items() if key != "combined_income"}
-        self.assertEqual(evaluate_rules(features, RULES).hits, [INCOME])
+        self.assertEqual(evaluate_rules(features, RULES, COUNTS).hits, [INCOME])
+
+    def test_thin_country_needs_the_training_counts(self):
+        """Mock mode and bundles before RB-2.1 carry no counts: the rule is listed as not evaluated."""
+        self.assertEqual(evaluate_rules({**BASE, "country": "Latvia"}, RULES), RuleOutcome([], [THIN]))
+        self.assertEqual(self.codes(country=None), RuleOutcome([], [THIN]))
 
     def test_codes_follow_rule_order(self):
         outcome = self.codes(
-            issued_amount=20000, initial_loan_duration=180, customer_risk_rating="G", combined_income=None
+            issued_amount=20000,
+            initial_loan_duration=180,
+            customer_risk_rating="G",
+            combined_income=None,
+            country="Latvia",
         )
-        self.assertEqual(outcome.hits, [AMOUNT, TERM, RATING, INCOME])
+        self.assertEqual(outcome.hits, [AMOUNT, TERM, RATING, INCOME, THIN])
 
     def test_missing_or_wrongly_typed_inputs_are_not_evaluated(self):
-        outcome = evaluate_rules({"combined_income": 1000}, RULES)
-        self.assertEqual(outcome, RuleOutcome(hits=[], not_evaluated=[AMOUNT, TERM, RATING]))
+        outcome = evaluate_rules({"combined_income": 1000}, RULES, COUNTS)
+        self.assertEqual(outcome, RuleOutcome(hits=[], not_evaluated=[AMOUNT, TERM, RATING, THIN]))
         for changes in (
             dict(issued_amount="20000"),
             dict(issued_amount=True),

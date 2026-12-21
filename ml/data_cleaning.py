@@ -5,6 +5,7 @@ import pandas as pd
 from sklearn.base import BaseEstimator, TransformerMixin
 from sklearn.impute import KNNImputer
 
+from app.rules import MIN_INCOME
 from ml.split import prepare_loans as prepare_loans
 
 
@@ -31,13 +32,15 @@ class FoldKNNImputer(TransformerMixin, BaseEstimator):
 RATINGS = ["AA", "A", "B", "C", "D", "E", "F", "G", "HR"]
 
 
-def clean(x):
+def clean(x, min_income=MIN_INCOME):
+    """Typed inputs with impossible values as missing. ``min_income=0`` reproduces bundles before RB-2.1."""
     x = x.copy()
     for c in ["issued_amount", "initial_loan_duration", "combined_income", "initial_interest_rate"]:
         x[c] = pd.to_numeric(x[c], errors="raise").astype(float).replace([np.inf, -np.inf], np.nan)
     for c in ["issued_amount", "initial_loan_duration"]:
         x[c] = x[c].where(x[c] > 0)
-    x["combined_income"] = x.combined_income.where(x.combined_income >= 0)
+    # Below 1 EUR means "not declared" (82 training loans with 0 default at 11%, not 8%): count it as missing.
+    x["combined_income"] = x.combined_income.where(x.combined_income >= min_income)
     for c in ["customer_risk_rating", "country"]:
         v = x[c].astype("string").str.strip().str.upper()
         valid = v.isin(RATINGS) if c == "customer_risk_rating" else ~v.isin(["", "NULL", "UNKNOWN"])
@@ -58,3 +61,8 @@ def audit_inputs(X_train):
     if (audit.distinct < 2).any() or (audit.missing_fraction > 0.5).any():
         raise ValueError("Review constant or mostly missing inputs before fitting.")
     return cleaned
+
+
+def country_counts(X):
+    """Training loans per country, keyed as app.rules.country_key reads a request: for THIN_COUNTRY."""
+    return {str(k): int(v) for k, v in clean(X).country.value_counts().items()}

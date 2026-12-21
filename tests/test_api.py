@@ -19,20 +19,21 @@ from app.service import (
     create_model,
 )
 
-ALL_NOT_EVALUATED = ["HIGH_LOAN_AMOUNT", "LONG_TERM_LOAN", "HIGH_RISK_RATING"]
+# Test models carry no training counts per country, so THIN_COUNTRY is never evaluated here.
+ALL_NOT_EVALUATED = ["HIGH_LOAN_AMOUNT", "LONG_TERM_LOAN", "HIGH_RISK_RATING", "THIN_COUNTRY"]
 
 
 def policy_body(
     model_version, rules_not_evaluated, probability=0.25, decision="refer", reason_codes=("INCOME_UNKNOWN",)
 ):
-    """Without combined_income the application is referred with INCOME_UNKNOWN (rule set RB-2.0)."""
+    """Without combined_income the application is referred with INCOME_UNKNOWN (rule set RB-2.1)."""
     return {
         "probability": probability,
         "model_version": model_version,
         "decision": decision,
         "reason_codes": list(reason_codes),
         "rules_not_evaluated": rules_not_evaluated,
-        "rule_set_version": "RB-2.0",
+        "rule_set_version": "RB-2.1",
     }
 
 
@@ -187,7 +188,7 @@ class ApiTests(unittest.TestCase):
         samples = self.scrape_metrics()
 
         def key(name, **labels):
-            return name, frozenset({"rule_set_version": "RB-2.0", **labels}.items())
+            return name, frozenset({"rule_set_version": "RB-2.1", **labels}.items())
 
         self.assertEqual(samples[key("credit_policy_decisions_total", decision="refer")], 1)
         self.assertEqual(samples[key("credit_policy_decisions_total", decision="reject")], 1)
@@ -237,7 +238,7 @@ class ApiTests(unittest.TestCase):
             {
                 "code": "INCOMPLETE_APPLICATION",
                 "errors": ["issued_amount: required", "country: 'Germany' is not one of ['Finland']"],
-                "rule_set_version": "RB-2.0",
+                "rule_set_version": "RB-2.1",
             },
         )
 
