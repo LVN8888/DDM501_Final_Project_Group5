@@ -1,21 +1,20 @@
 [theme]
 base = "light"
-primaryColor = "#264D9A"
+primaryColor = "#1B1F24"
 backgroundColor = "#FFFFFF"
-secondaryBackgroundColor = "#F4F6FA"
-textColor = "#172D48"
-font = "Inter:https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap, sans-serif"
-headingFont = "Inter"
-baseRadius = "0.65rem"
-buttonRadius = "0.5rem"
-borderColor = "#E2E8F0"
+secondaryBackgroundColor = "#F3F4F5"
+textColor = "#1B1F24"
+font = "IBM Plex Sans:https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&display=swap, sans-serif"
+headingFont = "IBM Plex Sans"
+baseRadius = "2px"
+buttonRadius = "2px"
+borderColor = "#C9CDD2"
 showWidgetBorder = true
 paddingTop = "1rem"
 paddingBottom = "3rem"
 
-[theme.sidebar]
-backgroundColor = "#F5F7FB"
-secondaryBackgroundColor = "#FFFFFF"
+[client]
+toolbarMode = "minimal"
 
 [browser]
 gatherUsageStats = false

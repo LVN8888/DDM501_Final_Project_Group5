@@ -19,7 +19,7 @@ from typing import Any, Protocol
 
 from app.prediction_metrics import FeatureBaseline, MonitoringBaseline, PredictionMetrics
 from app.rules import RuleSet, decide, evaluate_rules, load_rule_set
-from app.schemas import ModelInfo, PredictionRequest, PredictionResponse
+from app.schemas import ModelInfo, PredictionRequest, PredictionResponse, RuleLimits
 
 logger = logging.getLogger(__name__)
 
@@ -284,6 +284,8 @@ class PredictionService:
             reason_codes=list(policy.reason_codes),
             rules_not_evaluated=outcome.not_evaluated,
             rule_set_version=self.rule_set.version,
+            threshold=self._model.threshold,
+            rule_limits=RuleLimits(**self.rule_set.model_dump(exclude={"version"})),
         )
         self.metrics.record(features, prediction)
         return prediction

@@ -42,6 +42,12 @@ class PredictionRequest(BaseModel):
     )
 
 
+class RuleLimits(BaseModel):
+    max_auto_amount: float = Field(description="Largest amount (EUR) decided without a credit officer.")
+    max_auto_term_months: int = Field(description="Longest term (months) decided without a credit officer.")
+    high_risk_ratings: list[str] = Field(description="Ratings that always go to a credit officer.")
+
+
 class PredictionResponse(BaseModel):
     probability: float = Field(ge=0, le=1, description="Estimated probability of default.")
     model_version: str = Field(description="Version of the model that produced the prediction.")
@@ -61,6 +67,10 @@ class PredictionResponse(BaseModel):
         description="Codes of the rules whose fields were missing or not usable (only possible in mock mode)."
     )
     rule_set_version: str = Field(description="Version of the rule set that made the decision.")
+    threshold: float = Field(
+        description="The model's screening threshold. It decides only when no reason code fired.", ge=0, le=1
+    )
+    rule_limits: RuleLimits = Field(description="The rule set's limits, as applied to this application.")
 
 
 class ModelInfo(BaseModel):

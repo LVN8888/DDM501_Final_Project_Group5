@@ -100,7 +100,7 @@ Country and rating are matched without regard to case against the `levels` store
 | `HIGH_RISK_RATING` | `customer_risk_rating` is `F`, `G` or `HR` |
 | `INCOME_UNKNOWN` | `combined_income` is `null` or absent (the model imputes it, a person should check it) |
 
-Without a reason code, a probability below the bundle's `cost_threshold` (0.5 for the mock) is approved and the rest is rejected. A rule whose field is missing or not usable (possible with the mock) does not fire and is listed in `rules_not_evaluated`.
+Without a reason code, a probability below the bundle's `threshold` (0.5 for the mock) is approved and the rest is rejected. So an application at 40% that fires a rule goes to a credit officer, while one at 20% that fires none can be rejected. The response also carries that `threshold` and the `rule_limits` applied, so a client can explain the decision. A rule whose field is missing or not usable (possible with the mock) does not fire and is listed in `rules_not_evaluated`.
 
 `/metrics` counts the policy beside the model metrics:
 
@@ -137,10 +137,11 @@ model, choose the **Investor loan** example to fill all seven fields. The [OpenA
 
 ## Credit risk interface
 
-The Streamlit interface calls `/health`, `/model/info`, and `/predict`. Its form opens with a sample loan and asks for
+The Streamlit interface calls `/predict`. Its form opens with a sample loan and asks for
 the seven loan fields: issue date, amount in EUR, term in months, yearly interest rate in percent, monthly income
-(or "Chưa rõ thu nhập", which sends no income), country and risk rating. It shows the probability of default, the
-decision with its reasons, and the rule set version.
+(or "Chưa rõ thu nhập", which sends no income), country and risk rating. It shows the decision and
+its reason, then the two steps behind it: each rule with its limit, and the probability of default against the model's
+threshold. For a referred application it also says what the probability alone would have decided.
 From the repository root in PowerShell, install the interface dependencies and start FastAPI in mock mode.
 
 ```powershell
@@ -156,7 +157,7 @@ python -m streamlit run credit_risk_ui.py --server.address 127.0.0.1 --server.po
 ```
 
 Open the [interface](http://127.0.0.1:8501) and click **Đánh giá hồ sơ** to submit the sample. Mock mode
-returns a fixed 25% probability. To use another API instance, enter its address in the UI.
+returns a fixed 25% probability. To use another API instance, set `CREDIT_API_URL` before starting the UI.
 The UI also works with the trained model once the API reports that it is ready.
 On the deployed server, open the UI at `https://<API_HOST>/ui/`.
 
