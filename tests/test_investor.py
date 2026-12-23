@@ -84,7 +84,7 @@ class LoanTests(unittest.TestCase):
             self.assertAlmostEqual(bundle["monitoring"]["approval_rate"], float(np.mean(scores < bundle["threshold"])))
             self.assertEqual(report["stages"]["F1"]["rows"], len(test))
             comparison = pd.read_csv(output / "model_comparison.csv")
-            self.assertEqual(len(comparison), 13)
+            self.assertEqual(len(comparison), 15)
             self.assertIn(report["selected_model"], comparison["Model"].values)
             self.assertNotIn("One-Class SVM", comparison["Model"].values)
             self.assertFalse((output / "one_class_folds.csv").exists())
@@ -95,7 +95,11 @@ class LoanTests(unittest.TestCase):
                 self.assertNotIn("policy_summary.csv", archive.namelist())
                 self.assertNotIn("rule_set", bundle)
             self.assertEqual(bundle["target_recall"], 0.60)
-            for rule, key in [("Screening", "threshold"), ("Maximum F2", "f2_threshold"), ("F1", "f1_threshold")]:
+            for rule, key in [
+                ("Screening", "recall60_threshold"),
+                ("Maximum F2", "threshold"),
+                ("F1", "f1_threshold"),
+            ]:
                 stage = report["stages"][rule]
                 flags = scores >= bundle[key]
                 caught = (flags & (test["risk"].to_numpy() == 1)).sum()

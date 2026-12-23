@@ -46,8 +46,8 @@ def evaluate(holdout, cleaned, best_model, calibrated_model, winner, thresholds,
     cutoffs = {
         "Calibrated F1": ("f1_prediction", thresholds["f1_threshold"]),
         "Previous screening": ("previous_prediction", thresholds["previous_threshold"]),
-        "Screening": ("predicted_risk", thresholds["threshold"]),
-        "Maximum F2": ("f2_prediction", thresholds["f2_threshold"]),
+        "Screening": ("screening_prediction", thresholds["recall60_threshold"]),
+        "Maximum F2": ("predicted_risk", thresholds["threshold"]),
         "Calibrated cost": ("cost_prediction", thresholds["cost_threshold"]),
     }
 
