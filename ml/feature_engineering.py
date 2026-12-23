@@ -39,6 +39,7 @@ def engineer(x):
         income_missing=np.isnan(income).astype(float),
         amount_to_income=np.divide(amount, income, out=np.full(len(x), np.nan), where=valid_income),
         payment_to_income=np.divide(payment, income, out=np.full(len(x), np.nan), where=valid_income),
+        issue_month=dt.dt.month,  # Kept for backwards compatibility with previously pickled champion bundles
         issue_hour=hour.astype(float),
         is_weekend=(dt.dt.dayofweek >= 5).astype(float),
         is_night=hour.isin([0, 1, 2, 3, 4, 5, 22, 23]).astype(float),
