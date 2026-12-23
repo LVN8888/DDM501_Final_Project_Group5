@@ -2,31 +2,8 @@
 
 import numpy as np
 import pandas as pd
-from sklearn.base import BaseEstimator, TransformerMixin
-from sklearn.impute import KNNImputer
 
 from ml.split import prepare_loans as prepare_loans
-
-
-class FoldKNNImputer(TransformerMixin, BaseEstimator):
-    """Limit the donor pool without discarding any rows from model training."""
-
-    def __init__(self, max_donors=None, random_state=42):
-        self.max_donors = max_donors
-        self.random_state = random_state
-
-    def fit(self, X, y=None):
-        donors = np.asarray(X)
-        if self.max_donors is not None and len(donors) > self.max_donors:
-            rng = np.random.default_rng(self.random_state)
-            donors = donors[rng.choice(len(donors), self.max_donors, replace=False)]
-        self.imputer_ = KNNImputer(n_neighbors=5, weights="distance", keep_empty_features=True)
-        self.imputer_.fit(donors)
-        return self
-
-    def transform(self, X):
-        return self.imputer_.transform(X)
-
 
 RATINGS = ["AA", "A", "B", "C", "D", "E", "F", "G", "HR"]
 

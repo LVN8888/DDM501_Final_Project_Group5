@@ -7,13 +7,14 @@ from sklearn.base import clone
 
 from ml.baseline import evaluate_cv
 from ml.config import LABELS, SEED, SMOTE_RATIO
-from ml.feature_engineering import discrete_idx
+from ml.feature_engineering import nominal_idx
 
 
 def compare_balancing(pipelines, unweighted, X_train, y_train, cv):
-    """Preserve the notebook's preference order for near-ties in step 10."""
+    """Compare balanced class weights / scale_pos_weight and nominal-only SMOTENC."""
+    neg_pos_ratio = float((y_train == 0).sum() / max((y_train == 1).sum(), 1))
     sampler = SMOTENC(
-        categorical_features=discrete_idx, sampling_strategy=SMOTE_RATIO, k_neighbors=5, random_state=SEED
+        categorical_features=nominal_idx, sampling_strategy=SMOTE_RATIO, k_neighbors=5, random_state=SEED
     )
     results = []
     for row in unweighted:
@@ -22,6 +23,10 @@ def compare_balancing(pipelines, unweighted, X_train, y_train, cv):
         if family in ("Logistic", "Boosting"):
             name = family + " balanced"
             pipelines[name] = clone(pipelines[family]).set_params(model__class_weight="balanced")
+            results.append(evaluate_cv(name, pipelines[name], X_train, y_train, cv))
+        elif family == "XGBoost":
+            name = family + " balanced"
+            pipelines[name] = clone(pipelines[family]).set_params(model__scale_pos_weight=neg_pos_ratio)
             results.append(evaluate_cv(name, pipelines[name], X_train, y_train, cv))
         if family == "Soft Voting":
             continue

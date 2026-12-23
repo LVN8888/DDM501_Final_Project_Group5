@@ -10,8 +10,8 @@ from sklearn.model_selection import TimeSeriesSplit
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import FunctionTransformer, OneHotEncoder, OrdinalEncoder, StandardScaler, TargetEncoder
 
-from ml.config import CATEGORICAL, KNN_DONORS, SEED
-from ml.data_cleaning import RATINGS, FoldKNNImputer, clean
+from ml.config import CATEGORICAL
+from ml.data_cleaning import RATINGS, clean
 
 
 def engineer(x):
@@ -29,13 +29,20 @@ def engineer(x):
     )
     payment = np.where(monthly != 0, amortized, amount / term)
     valid_income = income > 0
+    dt = pd.to_datetime(x.loan_issued_at)
+    hour = dt.dt.hour
+    country_str = x.country.fillna("Unknown").astype(str)
+    rating_str = x.customer_risk_rating.fillna("Unknown").astype(str)
     return x.assign(
         log_amount=np.log1p(amount),
         log_income=np.log1p(income),
         income_missing=np.isnan(income).astype(float),
         amount_to_income=np.divide(amount, income, out=np.full(len(x), np.nan), where=valid_income),
         payment_to_income=np.divide(payment, income, out=np.full(len(x), np.nan), where=valid_income),
-        issue_month=pd.to_datetime(x.loan_issued_at).dt.month,
+        issue_hour=hour.astype(float),
+        is_weekend=(dt.dt.dayofweek >= 5).astype(float),
+        is_night=hour.isin([0, 1, 2, 3, 4, 5, 22, 23]).astype(float),
+        country_rating=country_str + "_" + rating_str,
     )
 
 
@@ -47,7 +54,9 @@ num = [
     "income_missing",
     "amount_to_income",
     "payment_to_income",
-    "issue_month",
+    "issue_hour",
+    "is_weekend",
+    "is_night",
 ]
 
 
@@ -55,10 +64,11 @@ def check_features(X_train, y_train):
     engineered = engineer(X_train)
     cv = list(TimeSeriesSplit(n_splits=5).split(X_train))
     early, later = cv[-1]
+    diag_cats = [*CATEGORICAL, "country_rating"]
     signals = {}
-    for col in num + CATEGORICAL:
+    for col in num + diag_cats:
         v = engineered[col]
-        if col in CATEGORICAL:
+        if col in diag_cats:
             groups = v.fillna("Unknown").to_frame()
             encoder = TargetEncoder(smooth=0.0, target_type="binary").fit(groups.iloc[early], y_train[early])
             score = encoder.transform(groups.iloc[later]).ravel()
@@ -76,29 +86,40 @@ def check_features(X_train, y_train):
     return cv
 
 
-continuous = [col for col in num if col not in ("income_missing", "issue_month")]
-# The transformer emits continuous inputs first, followed by four discrete columns.
-discrete_idx = list(range(len(continuous), len(continuous) + 4))
-country_idx = discrete_idx[-1]
+continuous = [
+    "log_amount",
+    "log_income",
+    "initial_interest_rate",
+    "initial_loan_duration",
+    "amount_to_income",
+    "payment_to_income",
+    "issue_hour",
+]
+binary_cols = ["income_missing", "is_weekend", "is_night"]
+nominal_cols = ["country", "country_rating"]
+# Column positions emitted by `prep`: [continuous..., binary_cols..., rating, country, country_rating]
+# Only truly nominal columns are passed to SMOTENC (ordinal rating and binary flags stay numeric).
+nominal_idx = [len(continuous) + len(binary_cols) + 1, len(continuous) + len(binary_cols) + 2]
+discrete_idx = nominal_idx
 
 
 def candidate(model, cache=None):
-    numeric = make_pipeline(StandardScaler(), FoldKNNImputer(max_donors=KNN_DONORS, random_state=SEED))
+    numeric = make_pipeline(SimpleImputer(strategy="median"), StandardScaler())
     rating = make_pipeline(SimpleImputer(strategy="most_frequent"), OrdinalEncoder(categories=[RATINGS]))
-    country = make_pipeline(
+    nominal = make_pipeline(
         SimpleImputer(strategy="constant", fill_value="Unknown"),
         OrdinalEncoder(handle_unknown="use_encoded_value", unknown_value=-1),
     )
     prep = ColumnTransformer(
         [
             ("numbers", numeric, continuous),
-            ("discrete", "passthrough", ["income_missing", "issue_month"]),
+            ("binary", "passthrough", binary_cols),
             ("rating", rating, ["customer_risk_rating"]),
-            ("country", country, ["country"]),
+            ("nominal", nominal, nominal_cols),
         ]
     )
     encode = ColumnTransformer(
-        [("country", OneHotEncoder(handle_unknown="ignore", sparse_output=False), [country_idx])],
+        [("nominal", OneHotEncoder(handle_unknown="ignore", sparse_output=False), nominal_idx)],
         remainder="passthrough",
     )
     return SamplingPipeline(

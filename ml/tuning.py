@@ -4,15 +4,26 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 from sklearn.base import clone
+from sklearn.ensemble import RandomForestClassifier, VotingClassifier
+from sklearn.isotonic import IsotonicRegression
 from sklearn.linear_model import LogisticRegression
-from sklearn.metrics import confusion_matrix, fbeta_score, precision_recall_curve, precision_score, recall_score
+from sklearn.metrics import (
+    brier_score_loss,
+    confusion_matrix,
+    fbeta_score,
+    precision_recall_curve,
+    precision_score,
+    recall_score,
+)
 from sklearn.model_selection import RandomizedSearchCV
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import FunctionTransformer
+from xgboost import XGBClassifier
 
-from ml.baseline import SCORING
+from ml.baseline import SCORING, evaluate_cv
 from ml.config import MARGIN, RECALL_FLOOR, SEED, TARGET_RECALL
 from ml.data import save_plot
+from ml.feature_engineering import candidate
 
 
 def log_odds(x, model):
@@ -20,20 +31,35 @@ def log_odds(x, model):
     return np.log(p / (1 - p)).reshape(-1, 1)
 
 
+class IsotonicCalibratedModel:
+    """Pickle-safe wrapper pairing a fitted classifier with an isotonic calibrator."""
+
+    def __init__(self, model, calibrator):
+        self.model = model
+        self.calibrator = calibrator
+
+    def predict_proba(self, x):
+        raw_p = np.clip(self.model.predict_proba(x)[:, 1], 1e-7, 1 - 1e-7)
+        cal_p = np.clip(self.calibrator.predict(raw_p), 0.0, 1.0)
+        return np.column_stack([1.0 - cal_p, cal_p])
+
+    def predict(self, x):
+        return (self.predict_proba(x)[:, 1] >= 0.5).astype(int)
+
+
 def tune(pipelines, results, X_train, y_train, cv, trials, output):
     space = {
-        "model__learning_rate": [0.02, 0.05, 0.1, 0.15],
-        "model__max_depth": [3, 5, 7, 10],
-        "model__min_samples_leaf": [20, 50, 100, 200],
-        "model__l2_regularization": [0.0, 0.1, 1.0, 5.0],
-        "model__max_iter": [75, 125, 200],
+        "model__max_depth": [2, 3],
+        "model__min_child_weight": [10, 20, 50, 100],
+        "model__n_estimators": [120, 180, 250],
+        "model__learning_rate": [0.03, 0.05, 0.08],
+        "model__subsample": [0.7, 0.85, 1.0],
+        "model__colsample_bytree": [0.6, 0.8, 1.0],
+        "model__reg_lambda": [1.0, 3.0, 10.0],
     }
-    boosting_variant = max((row for row in results if row["Model"].startswith("Boosting")), key=lambda row: row["AP"])[
-        "Model"
-    ]
-    print("Tuning", boosting_variant)
+    print("Tuning XGBoost (shallow regularized grid)")
     search = RandomizedSearchCV(
-        pipelines[boosting_variant],
+        pipelines["XGBoost"],
         space,
         n_iter=trials,
         scoring=SCORING,
@@ -46,24 +72,50 @@ def tune(pipelines, results, X_train, y_train, cv, trials, output):
     search.fit(X_train, y_train)
     scores = search.cv_results_
     i = int(np.argmax(scores["mean_test_ap"]))
-    print(scores["params"][i])
-    tuned = "Tuned " + boosting_variant
-    pipelines[tuned] = clone(pipelines[boosting_variant]).set_params(**scores["params"][i])
-    comparison = results + [
-        {
-            "Model": tuned,
-            "AP": scores["mean_test_ap"][i],
-            "Fold SD": scores["std_test_ap"][i],
-            "ROC-AUC": scores["mean_test_roc"][i],
-        }
-    ]
+    best_xgb_params = scores["params"][i]
+    print("Best XGBoost params:", best_xgb_params)
+    pipelines["Tuned XGBoost"] = clone(pipelines["XGBoost"]).set_params(**best_xgb_params)
+    tuned_xgb_row = evaluate_cv("Tuned XGBoost", pipelines["Tuned XGBoost"], X_train, y_train, cv)
+
+    tuned_xgb_est = clone(
+        XGBClassifier(
+            n_jobs=2,
+            n_estimators=150,
+            max_depth=3,
+            learning_rate=0.05,
+            subsample=0.8,
+            colsample_bytree=0.8,
+            reg_lambda=2.0,
+            min_child_weight=20,
+            eval_metric="logloss",
+            random_state=SEED,
+        )
+    ).set_params(**{k.replace("model__", ""): v for k, v in best_xgb_params.items()})
+    pipelines["Tuned Soft Voting"] = candidate(
+        VotingClassifier(
+            estimators=[
+                ("logistic", LogisticRegression(max_iter=1000, C=0.5, random_state=SEED)),
+                (
+                    "rf",
+                    RandomForestClassifier(
+                        n_estimators=200, max_depth=6, min_samples_leaf=50, random_state=SEED, n_jobs=2
+                    ),
+                ),
+                ("xgb", tuned_xgb_est),
+            ],
+            voting="soft",
+            weights=[1, 1, 2],
+        ),
+        cache=pipelines["XGBoost"].memory,
+    )
+    tuned_sv_row = evaluate_cv("Tuned Soft Voting", pipelines["Tuned Soft Voting"], X_train, y_train, cv)
+
+    comparison = results + [tuned_xgb_row, tuned_sv_row]
     results_df = pd.DataFrame(comparison).sort_values("AP", ascending=False, ignore_index=True)
     print(results_df)
-    floor = max(results[0]["AP"] + MARGIN, results_df["AP"].max() - MARGIN)
-    shortlist = [r for r in comparison[1:] if r["AP"] >= floor]
-    if not shortlist:
+    if results_df["AP"].max() < results[0]["AP"] + MARGIN:
         raise ValueError("No model clears the baseline improvement criterion.")
-    winner = shortlist[0]
+    winner = results_df.iloc[0].to_dict()
     best_name = winner["Model"]
     print("Selected", best_name)
     plt.barh(
@@ -155,7 +207,9 @@ def select_thresholds(y_val, validation_prob, output):
     ax.legend(ncol=2)
     save_plot(output, "thresholds")
     thresholds = dict(
-        threshold=screen_threshold,
+        threshold=f2_threshold,
+        threshold_rule="Maximum F2",
+        recall60_threshold=screen_threshold,
         previous_threshold=previous_threshold,
         f1_threshold=f1_threshold,
         f2_threshold=f2_threshold,
@@ -167,17 +221,40 @@ def select_thresholds(y_val, validation_prob, output):
 
 
 def calibrate(model, X_train, y_train, cv, output):
-    """Fit the sigmoid on earlier folds and choose thresholds on the final fold."""
-    oof = np.full(len(y_train), np.nan)
+    """Fit Platt (unreg) and Isotonic on earlier folds, gate on fold 5 Brier, and pick thresholds."""
+    oof_p = np.full(len(y_train), np.nan)
     for past, future in cv:
         fitted = clone(model).fit(X_train.iloc[past], y_train[past])
-        oof[future] = log_odds(X_train.iloc[future], fitted).ravel()
+        oof_p[future] = np.clip(fitted.predict_proba(X_train.iloc[future])[:, 1], 1e-7, 1 - 1e-7)
+    oof = np.log(oof_p / (1 - oof_p))
     cal = np.concatenate([future for _, future in cv[:-1]])
     val = cv[-1][1]
-    sigmoid = LogisticRegression().fit(oof[cal, None], y_train[cal])
-    validation_prob = sigmoid.predict_proba(oof[val, None])[:, 1]
     y_val = y_train[val]
+
+    sigmoid = LogisticRegression(C=1e9, max_iter=1000).fit(oof[cal, None], y_train[cal])
+    iso = IsotonicRegression(out_of_bounds="clip").fit(oof_p[cal], y_train[cal])
+    cal_candidates = {
+        "None (Raw)": oof_p[val],
+        "Platt (unreg)": sigmoid.predict_proba(oof[val, None])[:, 1],
+        "Isotonic": iso.predict(oof_p[val]),
+    }
+    cal_df = pd.DataFrame(
+        [
+            {"Method": m, "Val Brier": brier_score_loss(y_val, p), "Val Mean Prob": float(p.mean())}
+            for m, p in cal_candidates.items()
+        ]
+    ).sort_values("Val Brier", ignore_index=True)
+    print(cal_df)
+    best_cal_method = cal_df.iloc[0]["Method"]
+    validation_prob = cal_candidates[best_cal_method]
+    print(f"Selected calibration method: {best_cal_method} (observed val rate: {y_val.mean():.4%})")
+
     thresholds, threshold_df = select_thresholds(y_val, validation_prob, output)
     best_model = clone(model).set_params(memory=None).fit(X_train, y_train)
-    calibrated_model = make_pipeline(FunctionTransformer(log_odds, kw_args={"model": best_model}), sigmoid)
+    if best_cal_method == "Platt (unreg)":
+        calibrated_model = make_pipeline(FunctionTransformer(log_odds, kw_args={"model": best_model}), sigmoid)
+    elif best_cal_method == "Isotonic":
+        calibrated_model = IsotonicCalibratedModel(best_model, iso)
+    else:
+        calibrated_model = best_model
     return best_model, calibrated_model, thresholds, threshold_df

@@ -52,9 +52,9 @@ After the checks pass on a push to `main`, the workflow publishes the tested ima
 
 ## Training and evaluation
 
-The model predicts whether an investor loan defaults within 12 months. [`ml/README.md`](ml/README.md) describes the twelve steps of `python -m ml.run` (data checks, chronological split, model comparison, tuning, calibration, the F1 and cost thresholds, evaluation and export). The workbook `data/loan_dataset_investor.xlsx` is git-ignored and never committed or uploaded to MLflow.
+The model predicts whether an investor loan defaults within 12 months. [`ml/README.md`](ml/README.md) describes the twelve steps of `python -m ml.run` (data checks, chronological split, issue-time feature engineering, model comparison, XGBoost tuning + weighted Soft Voting, Brier-gated calibration, Maximum F2 / recall / F1 / cost thresholds, evaluation and export). The workbook `data/loan_dataset_investor.xlsx` is git-ignored and never committed or uploaded to MLflow.
 
-`ml.run` saves `investor_credit_risk.joblib`, a bundle with the calibrated pipeline, the F1 `threshold`, the `cost_threshold` (lowest 5 × false negatives + false positives), the holdout average precision, the input columns, the accepted `levels` of `country` and `customer_risk_rating`, and a `monitoring` baseline (mean and standard deviation of each numeric input, and the approval rate at the cost threshold).
+`ml.run` saves `investor_credit_risk.joblib`, a bundle with the calibrated pipeline, the **Maximum F2** active `threshold` (`threshold_rule = "Maximum F2"`), the reference `recall60_threshold` / `previous_threshold` / `f1_threshold` / `f2_threshold`, the `cost_threshold` (lowest 5 × false negatives + false positives), the holdout average precision, the input columns, the accepted `levels` of `country` and `customer_risk_rating`, and a `monitoring` baseline (mean and standard deviation of each numeric input, and the approval rate at the active threshold).
 
 ## Model release
 
