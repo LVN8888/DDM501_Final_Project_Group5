@@ -10,7 +10,7 @@ Each module follows one numbered step in [Credit_Risk_Assessment.ipynb](../eda/C
 | 3 | [split.py](split.py) | Filter labeled loans and reserve the newest 20% |
 | 4 | [eda.py](eda.py) | Explore training distributions and default rates |
 | 5 | [data_cleaning.py](data_cleaning.py) | Clean inputs and audit missing values |
-| 6 | [feature_engineering.py](feature_engineering.py) | Derive issue-time features (`country_rating`, time-of-day, affordability; no raw `issue_month`), impute with median and build preprocessing pipelines |
+| 6 | [feature_engineering.py](feature_engineering.py) | Derive 9 issue-time inputs (log amount, log income, rate, term, amount/income and payment/income ratios, ordinal rating, `country`, `country_rating`), impute with median and build preprocessing pipelines. Time-of-day, weekend and income-missing flags were dropped after a CV ablation (AP change ≤ 0.0003); `engineer` still emits them, unused, so older pickled champions keep scoring |
 | 7 | [baseline.py](baseline.py) | Score the majority baseline over five chronological folds (AP, ROC-AUC, Brier) |
 | 8 | [model_build.py](model_build.py) | Compare four regularized classifier families and Soft Voting |
 | 9 | [balancing.py](balancing.py) | Compare class weights / `scale_pos_weight` and nominal-only SMOTENC |
