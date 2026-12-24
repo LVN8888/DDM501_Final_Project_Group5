@@ -3,7 +3,7 @@
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
-from sklearn.base import clone
+from sklearn.base import BaseEstimator, ClassifierMixin, clone
 from sklearn.ensemble import RandomForestClassifier, VotingClassifier
 from sklearn.isotonic import IsotonicRegression
 from sklearn.linear_model import LogisticRegression
@@ -31,12 +31,26 @@ def log_odds(x, model):
     return np.log(p / (1 - p)).reshape(-1, 1)
 
 
-class IsotonicCalibratedModel:
-    """Pickle-safe wrapper pairing a fitted classifier with an isotonic calibrator."""
+class IsotonicCalibratedModel(ClassifierMixin, BaseEstimator):
+    """Pickle-safe wrapper pairing a fitted classifier with an isotonic calibrator.
+
+    It is already fitted when built; subclassing the sklearn bases and defining `fit`, `classes_` and
+    `__sklearn_is_fitted__` lets `FrozenEstimator` and `FixedThresholdClassifier` accept it.
+    """
 
     def __init__(self, model, calibrator):
         self.model = model
         self.calibrator = calibrator
+
+    def fit(self, x, y):
+        raise NotImplementedError("IsotonicCalibratedModel wraps already-fitted estimators.")
+
+    def __sklearn_is_fitted__(self):
+        return True
+
+    @property
+    def classes_(self):
+        return self.model.classes_
 
     def predict_proba(self, x):
         raw_p = np.clip(self.model.predict_proba(x)[:, 1], 1e-7, 1 - 1e-7)

@@ -36,14 +36,16 @@ def engineer(x):
     return x.assign(
         log_amount=np.log1p(amount),
         log_income=np.log1p(income),
-        income_missing=np.isnan(income).astype(float),
         amount_to_income=np.divide(amount, income, out=np.full(len(x), np.nan), where=valid_income),
         payment_to_income=np.divide(payment, income, out=np.full(len(x), np.nan), where=valid_income),
-        issue_month=dt.dt.month,  # Kept for backwards compatibility with previously pickled champion bundles
+        country_rating=country_str + "_" + rating_str,
+        # Legacy columns: no longer model inputs (dropping them changed CV average precision by <= 0.0003),
+        # but still emitted so previously pickled champion bundles, which select them by name, keep scoring.
+        income_missing=np.isnan(income).astype(float),
+        issue_month=dt.dt.month,
         issue_hour=hour.astype(float),
         is_weekend=(dt.dt.dayofweek >= 5).astype(float),
         is_night=hour.isin([0, 1, 2, 3, 4, 5, 22, 23]).astype(float),
-        country_rating=country_str + "_" + rating_str,
     )
 
 
@@ -52,12 +54,8 @@ num = [
     "log_income",
     "initial_interest_rate",
     "initial_loan_duration",
-    "income_missing",
     "amount_to_income",
     "payment_to_income",
-    "issue_hour",
-    "is_weekend",
-    "is_night",
 ]
 
 
@@ -94,13 +92,11 @@ continuous = [
     "initial_loan_duration",
     "amount_to_income",
     "payment_to_income",
-    "issue_hour",
 ]
-binary_cols = ["income_missing", "is_weekend", "is_night"]
 nominal_cols = ["country", "country_rating"]
-# Column positions emitted by `prep`: [continuous..., binary_cols..., rating, country, country_rating]
-# Only truly nominal columns are passed to SMOTENC (ordinal rating and binary flags stay numeric).
-nominal_idx = [len(continuous) + len(binary_cols) + 1, len(continuous) + len(binary_cols) + 2]
+# Column positions emitted by `prep`: [continuous..., rating, country, country_rating]
+# Only truly nominal columns are passed to SMOTENC (ordinal rating stays numeric).
+nominal_idx = [len(continuous) + 1, len(continuous) + 2]
 discrete_idx = nominal_idx
 
 
@@ -114,7 +110,6 @@ def candidate(model, cache=None):
     prep = ColumnTransformer(
         [
             ("numbers", numeric, continuous),
-            ("binary", "passthrough", binary_cols),
             ("rating", rating, ["customer_risk_rating"]),
             ("nominal", nominal, nominal_cols),
         ]
