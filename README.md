@@ -56,6 +56,24 @@ The model predicts whether an investor loan defaults within 12 months. [`ml/READ
 
 The model uses only information known when a loan is issued. It receives seven raw inputs and derives 9 features from six of them (issued amount, term, interest rate, combined income, country and customer risk rating; the issue date is accepted but no longer used): log amount, log income, rate, term, amount-to-income and monthly payment-to-income ratios, the ordinal rating, `country` and the `country_rating` interaction. Time-of-day, weekend and income-missing flags were removed because a cross-validation ablation showed they changed average precision by at most 0.0003; the notebook [`eda/Credit_Risk_Assessment.ipynb`](eda/Credit_Risk_Assessment.ipynb) (Step 6) records the comparison.
 
+### Why most workbook columns are not used
+
+The `Loan Dataset` sheet has 30 columns. The model uses 7 of them as inputs (`LOAN_INPUTS` in [`ml/config.py`](ml/config.py)) and 1 as the target, `has_default_within_12_months`. `select_fields` in [`ml/data.py`](ml/data.py) drops the other 22 right after loading.
+
+The model scores a loan when it is issued, but the workbook is a snapshot taken on the extraction date. Most of its columns record what happened after issue (payments, debt, status). At scoring time a new loan has no such values, and several of them nearly give away the answer. Training on them would be data leakage: the model would look excellent in testing and be useless in production. Step 4 of the notebook records this check.
+
+| Group | Columns | Why it is excluded |
+|---|---|---|
+| Inputs (used) | `loan_issued_at`, `issued_amount`, `initial_loan_duration`, `initial_interest_rate`, `combined_income`, `country`, `customer_risk_rating` | Known at issue; kept |
+| Target (used) | `has_default_within_12_months` | The label; loans where it is still NULL are left out |
+| Outcome and default flags | `is_default`, `months_in_default`, `days_past_due_principal`, `debt_occured_date_local`, `loan_status`, `loan_status_risk` | Describe whether the loan has already defaulted, close to the answer itself |
+| Repayment history | `principal_paid_total`, `interest_paid_total`, `extra_interest_paid_total`, `late_fee_paid_total`, `maintenance_fee_paid_total`, `repaid_amount_total`, `principal_balance`, `principal_debt` | Running totals to the extraction date; low repayments and late fees reveal a default |
+| Loan lifecycle and schedule | `months_on_book`, `next_payment_nr`, `next_payment_date_local`, `nr_of_payments`, `loan_last_recorded_action_date_local` | Depend on how long the loan has run and what happened to it (for example, `next_payment_nr` is 0 for a defaulted loan) |
+| Early repayment | `early_repaid_at`, `is_early_repaid_within_14_days` | Future events; an early-repaid loan cannot default |
+| Uncertain timing | `projected_npv_return` | Not confirmed to be known at issue; it may be recalculated from later cash flows |
+
+Leaving these columns out makes the reported scores lower than a leaky model's, but they reflect how the model performs on new loans.
+
 `ml.run` saves `investor_credit_risk.joblib`, a bundle with the calibrated pipeline, the **Maximum F2** active `threshold` (`threshold_rule = "Maximum F2"`), the reference `recall60_threshold` / `previous_threshold` / `f1_threshold` / `f2_threshold`, the `cost_threshold` (lowest 5 × false negatives + false positives), the holdout average precision, the input columns, the accepted `levels` of `country` and `customer_risk_rating`, and a `monitoring` baseline (mean and standard deviation of each numeric input, and the approval rate at the active threshold).
 
 ## Model release
