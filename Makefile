@@ -8,7 +8,7 @@
 
 PYTHON ?= python
 IMAGE ?= credit-api
-EDA_NB := eda/eda_german_credit.ipynb
+EDA_NB := eda/EDA_Bondora.ipynb
 PROMETHEUS_IMAGE := quay.io/prometheus/prometheus:v3.5.5
 ALERTMANAGER_IMAGE := quay.io/prometheus/alertmanager:v0.35.1
 MONITORING_MOUNT := --mount type=bind,source=$(CURDIR)/monitoring,target=/config,readonly --workdir /config

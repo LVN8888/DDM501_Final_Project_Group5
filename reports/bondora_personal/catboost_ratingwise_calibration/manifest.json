@@ -1,0 +1,56 @@
+{
+  "analysis": "rating_specific_probability_calibration",
+  "state": "evaluation_only",
+  "features": [
+    "issued_amount",
+    "initial_loan_duration",
+    "initial_interest_rate",
+    "country",
+    "customer_risk_rating"
+  ],
+  "target": "has_default_within_12_months",
+  "test_rows_sha256": "d87f66af674747e4dc4e8e4fc83de5b82d56c3dfe54528ac87cd3281490412a3",
+  "model_sha256": "cb1b90f29d516205cff572d93e784429f47519d9eabadd5071baa9d5c2880220",
+  "calibrator_artifact": "ratingwise_calibrators.json",
+  "calibrator_sha256": "7bb97a2cc3da73138fe082ac1521492379573699d398af54cc6bed1845f94575",
+  "validation_method_selection": "April-May 2024; calibration fits trained on out-of-fold January-March 2024 predictions",
+  "refit_after_selection": "January-May 2024 out-of-fold predictions",
+  "candidates_per_rating": [
+    "Raw CatBoost",
+    "Sigmoid",
+    "Isotonic"
+  ],
+  "prediction_pipeline": "ml.bondora_pipeline.BondoraPredictionPipeline",
+  "selection_metric": "Brier score, then log loss, then simpler method on ties",
+  "test_period": [
+    "2025-07-01",
+    "2025-10-01"
+  ],
+  "bootstrap_replicates": 2000,
+  "bootstrap_seed": 42,
+  "overall_before": {
+    "model": "CatBoost g\u1ed1c",
+    "rows": 48874,
+    "default_rate": 0.08292752792896019,
+    "mean_predicted_pd": 0.07975193769392303,
+    "pd_minus_observed": -0.0031755902350371623,
+    "brier": 0.07322734548617536,
+    "log_loss": 0.26925901674143427,
+    "average_precision": 0.17250601019942713,
+    "roc_auc": 0.680663858214791
+  },
+  "overall_after": {
+    "model": "Hi\u1ec7u ch\u1ec9nh theo rating",
+    "rows": 48874,
+    "default_rate": 0.08292752792896019,
+    "mean_predicted_pd": 0.07819989767991889,
+    "pd_minus_observed": -0.004727630249041298,
+    "brier": 0.07278393623611361,
+    "log_loss": 0.26752329256318397,
+    "average_precision": 0.18411797109035297,
+    "roc_auc": 0.6907125640042864,
+    "brier_delta_adjusted_minus_raw": -0.0004449402274556827,
+    "brier_delta_bootstrap_95_low": -0.0005597232636114832,
+    "brier_delta_bootstrap_95_high": -0.00033971035942142054
+  }
+}

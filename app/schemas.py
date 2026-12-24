@@ -77,3 +77,26 @@ class ModelInfo(BaseModel):
     ready: bool
     name: str | None = None
     version: str | None = None
+
+
+class BondoraPredictionRequest(BaseModel):
+    features: dict[str, Any] = Field(
+        min_length=1,
+        description=(
+            "Bondora origination inputs: issued_amount, initial_loan_duration in months, "
+            "initial_interest_rate as a fraction (0.15 means 15%), and country as in the dataset "
+            "(e.g. Estonia). customer_risk_rating is additionally required by the five-feature endpoint."
+        ),
+    )
+
+
+class BondoraPredictionResponse(BaseModel):
+    raw_pd12: float = Field(ge=0, le=1, description="PD12 from the original CatBoost model.")
+    calibrated_pd12: float = Field(ge=0, le=1, description="PD12 after the selected rating-wise calibration.")
+    calibration_method: str
+    model_version: str
+
+
+class BondoraFourFeatureResponse(BaseModel):
+    probability: float = Field(ge=0, le=1, description="Uncalibrated XGBoost probability of default within 12 months.")
+    model_version: str

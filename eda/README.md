@@ -1,28 +1,29 @@
-# Phân tích khám phá dữ liệu (EDA): German Credit
+# Phân tích khám phá dữ liệu (EDA): khoản vay Bondora
 
-Toàn bộ nằm trong một notebook: [`eda_german_credit.ipynb`](eda_german_credit.ipynb). Notebook xem xét dữ liệu trước khi huấn luyện bất kỳ mô hình nào, và biến những gì tìm được thành khuyến nghị cho pipeline huấn luyện (`ml/`) và API: tên nhóm đã sửa, danh sách feature, cách mã hóa, cách chia dữ liệu và chọn ngưỡng, thiết lập fairness.
+Dữ liệu là file khoản vay công khai của [goandgrow.eu](https://goandgrow.eu/en/public-statistics/) (843.755 khoản vay, 2009 đến 09/2026).
 
-| § | Phần |
+| File | Nội dung |
 |---|---|
-| 0 | Thiết lập: data contract (nhãn đã sửa, khoảng giá trị, các cột số dạng mã), tham số, hàm phụ trợ, nạp dữ liệu |
-| 1 | Bối cảnh dữ liệu và biến mục tiêu (nguồn gốc, lấy mẫu dư, chi phí nghiệp vụ) |
-| 2 | Chất lượng dữ liệu, gồm cả bảng mã công khai bị sai (§2.4, Grömping 2019) |
-| 3 | Phân phối từng biến |
-| 4 | Feature so với mục tiêu: phân phối của khách hàng tốt và xấu, mỗi feature một kiểm định |
-| 5 | Sức mạnh feature (IV, AUC, tỷ lệ vỡ nợ theo nhóm) và sự trùng lặp |
-| 6 | Chân dung người vỡ nợ (đặc điểm đơn lẻ, cặp đặc điểm, cây độ sâu 3; chỉ dùng tập train) |
-| 7 | Thuộc tính nhạy cảm và biến đại diện (proxy) |
-| 8 | Độ tin cậy của các con số từ 1.000 dòng |
-| 9 | Tổng kết, khuyến nghị, các quyết định còn mở |
+| [`EDA_Bondora.ipynb`](EDA_Bondora.ipynb) | Tìm hiểu dữ liệu trước khi train (tiếng Việt) |
+| [`Credit_Risk_Assessment.ipynb`](Credit_Risk_Assessment.ipynb) | 12 bước làm sạch, train, chọn ngưỡng và đánh giá; code trong `ml/` đi theo notebook này |
+| `investor_results/` | Kết quả xuất ra từ `Credit_Risk_Assessment.ipynb` |
 
-**Quan trọng:** nhãn nhóm công bố kèm OpenML `credit-g` sai ở 8 cột. Notebook dịch chúng về đúng nghĩa (§0, §2.4) và khuyến nghị dùng tên đã sửa ở mọi nơi.
+`EDA_Bondora.ipynb` gồm 9 mục:
 
-Phần giải thích và chữ trên biểu đồ viết bằng tiếng Việt. Tên cột, tên nhóm (giá trị trong data contract, ví dụ `no account`) và tên cột của các bảng trong `eda/outputs/` giữ tiếng Anh để khớp với code.
+1. Nhãn: mất cân bằng, và khoản vay mới chưa có kết quả
+2. Cột nào biết được lúc cho vay (tránh lộ đáp án)
+3. Chất lượng dữ liệu
+4. Ai hay vỡ nợ: các cột số
+5. Quốc gia và rating
+6. Dữ liệu thay đổi theo thời gian
+7. Vỡ nợ xảy ra lúc nào
+8. Các khoản vay không độc lập với nhau (một người vay nhiều lần)
+9. Tổng kết: phát hiện, ảnh hưởng đến model, tình trạng
 
 ## Cách chạy
 
-1. `pip install pandas numpy matplotlib scipy scikit-learn ipykernel` (thư viện của EDA không nằm trong `requirements.txt` của API).
-2. Mở notebook trong VS Code hoặc Jupyter, chọn môi trường Python đó, rồi **Run All** (khoảng 20 giây).
-3. Lần chạy đầu tiên, dữ liệu được tải từ OpenML về `data/raw/german_credit.csv`. `data/` đã được git-ignore: không bao giờ commit dữ liệu.
+1. `pip install -r requirements-dev.txt`
+2. Đặt workbook vào `data/loan_dataset_investor.xlsx`. `data/` đã được git-ignore: không commit dữ liệu.
+3. Mở notebook và chọn **Run All**, hoặc chạy `make eda`. Mất khoảng 1 phút.
 
-Hình lưu vào `eda/figures/`, bảng kết quả lưu vào `eda/outputs/`. Cả hai chỉ chứa số tổng hợp (đếm, tỷ lệ, biểu đồ), không bao giờ chứa dòng dữ liệu của từng người vay.
+Notebook chỉ hiện số tổng hợp, không in dòng dữ liệu của từng khách. Các nhận xét được viết theo workbook ở trên, nên cần xem lại nếu đổi sang file mới hơn.

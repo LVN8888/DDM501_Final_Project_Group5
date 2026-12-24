@@ -1,4 +1,4 @@
-"""The result sheet of the Streamlit page: it must explain the decision the API returned."""
+"""The Streamlit page: it explains the decision the API returned and calls the model chosen at the top."""
 
 import importlib.util
 import unittest
@@ -13,7 +13,7 @@ from streamlit.testing.v1 import AppTest
 
 from app.rules import decide, evaluate_rules, load_rule_set
 from app.schemas import TRAINED_MODEL_FEATURES_EXAMPLE, PredictionResponse
-from credit_risk_ui import STYLE, result_sheet, vn_number
+from credit_risk_ui import API_URL, STYLE, SURVIVAL, result_sheet, vn_number
 
 PAGE = Path(__file__).resolve().parents[1] / "credit_risk_ui.py"
 
@@ -81,6 +81,31 @@ class ResultSheetTests(unittest.TestCase):
 
     def test_vietnamese_numbers(self):
         self.assertEqual([vn_number(v) for v in (100, 2500.0, 12500.5)], ["100", "2.500", "12.500,5"])
+
+
+class ModelChoiceTests(unittest.TestCase):
+    def test_each_choice_calls_its_own_model_and_hides_other_results(self):
+        def sheets(page):
+            return [h for h in page.get("html") if 'class="sheet' in h.proto.body]
+
+        answer = Mock(status_code=200, json=lambda: response(0.05)[1].model_dump())
+        page = AppTest.from_file(str(PAGE), default_timeout=30).run()
+        with patch("requests.post", return_value=answer) as post:
+            for product, url in (("Investor", API_URL), (SURVIVAL, f"{API_URL}/survival")):
+                page.radio[0].set_value(product).run()
+                self.assertFalse(page.exception)
+                self.assertEqual(sheets(page), [])
+                page.button[0].click().run()
+                self.assertFalse(page.exception)
+                self.assertEqual(post.call_args.args[0], f"{url}/predict")
+                self.assertEqual(len(post.call_args.kwargs["json"]["features"]), 7)
+                self.assertIn("Phê duyệt", sheets(page)[0].proto.body)
+
+    def test_bondora_has_its_own_form(self):
+        page = AppTest.from_file(str(PAGE), default_timeout=30).run()
+        page.radio[0].set_value("Bondora PD12").run()
+        self.assertFalse(page.exception)
+        self.assertEqual([b.label for b in page.button], ["Ước lượng PD12"])
 
 
 if __name__ == "__main__":

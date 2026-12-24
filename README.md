@@ -76,9 +76,69 @@ Leaving these columns out makes the reported scores lower than a leaky model's, 
 
 `ml.run` saves `investor_credit_risk.joblib`, a bundle with the calibrated pipeline, the **Maximum F2** active `threshold` (`threshold_rule = "Maximum F2"`), the reference `recall60_threshold` / `previous_threshold` / `f1_threshold` / `f2_threshold`, the `cost_threshold` (lowest 5 × false negatives + false positives), the holdout average precision, the input columns, the accepted `levels` of `country` and `customer_risk_rating`, and a `monitoring` baseline (mean and standard deviation of each numeric input, and the approval rate at the active threshold).
 
+### Investor CatBoost experiment
+
+[ml/investor](ml/investor) is a separate CatBoost experiment on the same workbook. Retraining and the API use
+`python -m ml.run` above, not this one.
+
+```powershell
+python -m pip install -r requirements-ml.txt
+python -m ml.investor.run
+```
+
+Use `--workbook` for an Excel file at another path, `--output` for a different results
+directory and `--trials 1` for a shorter search of the notebook's boosting candidate.
+The pipeline selects the fixed 300-tree CatBoost as its primary model and outputs raw PD12.
+It still evaluates the notebook's other candidates on temporal validation folds and marks the
+configured primary in `model_comparison.csv`. Logistic uses the notebook's sigmoid and remains
+the head-to-head comparator on the same newest-20% holdout. Each model selects its own review
+threshold on the final validation fold by minimizing `5 × FN + FP`.
+
+The primary choice carries forward the prior matched-holdout comparison, where CatBoost scored
+higher than Logistic on ROC-AUC and average precision and lower on Brier score and 5:1 review cost.
+That holdout has already been examined in earlier experiments, so its scores are descriptive
+comparisons rather than a fresh final estimate. Validation scores remain visible even when another
+candidate ranks slightly higher there.
+
+Read `reports/investor_results/model_comparison.csv` for validation scores and
+`reports/investor_results/catboost_vs_logistic.csv` for head-to-head holdout results,
+including rating G when present. The ROC and precision–recall comparison is saved to
+`reports/investor_results/figures/catboost_vs_logistic.png`. The selected model and
+aggregate reports are bundled next to the results directory.
+
+### Investor CatBoost backtest
+
+```powershell
+python -m ml.investor.run --backtest --output reports/investor_backtest
+```
+
+The backtest uses the five chronological validation windows in the oldest 80% of labeled loans.
+Each CatBoost fit uses loans that reached 12 months by the start of the validation window.
+`backtest_folds.csv` records which folds could be scored and their average precision and recall
+at the top 5%, 10% and 20% of scores. `backtest_summary.csv` reports mean AP across scored folds
+and recall based on the total defaults caught and total defaults across those folds. The review
+percentages are quotas applied separately to each validation window.
+
+### Investor batch review
+
+```powershell
+python -m ml.investor.run --review-batch incoming.csv --output reports/investor_review
+```
+
+The batch job loads the selected 24-month CatBoost bundle from
+`models/investor_review/investor_credit_risk.joblib`. Use `--review-model-dir` to point to the
+directory containing a trusted copy of the selected bundle. The input is a CSV or an XLSX workbook
+with a `Loan Dataset` sheet. Supply the [Investor input columns](ml/investor/config.py), with an
+optional `loan_id` to carry into the queue. The job only reads model features when calculating PD12.
+
+`review_queue.csv` lists the highest-risk `floor(0.10 × batch size)` records in descending PD12
+order. Original input order breaks ties. `input_row` starts at 2 for the first data record. Each file
+passed to `--review-batch` defines one batch. Use a separate output directory for each batch you
+want to retain.
+
 ## Model release
 
-The retraining pipeline trains, compares and promotes models (see [Automated retraining](#automated-retraining-investor-model)). Git holds only `models/investor/manifest.json`: the R2 key and sha256 of the `@champion` bundle, its data version and its metrics. Model files are never committed (`models/.gitignore`).
+The retraining pipeline trains, compares and promotes models (see [Automated retraining](#automated-retraining-investor-model)). Git holds only `models/investor/manifest.json`: the R2 key and sha256 of the `@champion` bundle, its data version and its metrics. Model files are never committed (`models/.gitignore`). The separate Bondora evaluation bundle is stored in `app/bondora_assets/`.
 
 A model reaches the API only through the promotion PR:
 
@@ -110,6 +170,20 @@ The trained model takes the seven loan fields it was trained on:
 | `customer_risk_rating` | one of the training ratings, `AA` to `G` or `HR` |
 
 Country and rating are matched without regard to case against the `levels` stored in the bundle. A missing or invalid field answers 422 with `detail.code = "INCOMPLETE_APPLICATION"` and one message per field. If the model files cannot be loaded, the cause is logged, `/model/info` reports `ready: false` and `/predict` answers 503.
+
+### Survival model
+
+`POST /survival/predict` scores the same seven fields with the survival XGBoost blended with a Logistic ([how and why](experiments/FLOW.md)). Validation, rules and response are those of `/predict`, and the champion is not affected. `GET /survival/model/info` shows the version. The model file is not in Git. Train it, then copy it to the default path, or point `SURVIVAL_MODEL_PATH` to it:
+
+```powershell
+python -X utf8 -m experiments.survival_model
+New-Item -ItemType Directory -Force models/survival
+Copy-Item reports/survival_model/survival_credit_risk.joblib models/survival/
+```
+
+Without the file, `/survival` answers 503 and the rest of the API works as before.
+
+### Credit rules
 
 `/predict` then applies the credit rule set RB-2.0 (`app/rules/rule_set.json`; `RULE_SET_PATH` points to another file, and changing it needs no retraining). Any of these reason codes sends the application to a credit officer (`refer`):
 
@@ -162,6 +236,35 @@ the seven loan fields: issue date, amount in EUR, term in months, yearly interes
 (or "Chưa rõ thu nhập", which sends no income), country and risk rating. It shows the decision and
 its reason, then the two steps behind it: each rule with its limit, and the probability of default against the model's
 threshold. For a referred application it also says what the probability alone would have decided.
+
+**Model ghép (survival)** at the top of the page sends the same form to `/survival/predict`.
+
+The interface also offers **Bondora PD12**, using the CatBoost model trained on loans already
+disbursed and the calibration selected separately for each rating. Enter the issued amount, initial
+term in months, initial interest rate in percent, country, and risk rating at origination. The
+interface calls `POST /bondora/predict` and displays raw and calibrated 12-month default
+probabilities. This path does not apply the credit rule set. Rating G remained
+underpredicted on the experiment's test period after calibration.
+
+When the rating is unknown, select **Không biết rating**. The interface calls
+`POST /bondora/predict-without-rating` with the four remaining origination features. This uses the
+original XGBoost model without rating-wise calibration. On the same 48,874-loan test, its AUC was
+0.5940 and Brier score 0.0849, while the rating-calibrated CatBoost had AUC 0.6907 and Brier
+0.0728. The test was used in prior experiments. The difference includes both the model and rating.
+
+The API expects the interest rate as a fraction, such as `0.15` for 15%, and country names as in
+the training data, such as `Estonia`. The interface converts the displayed percentage to a fraction.
+Earlier interface examples used `15` and `EE`, so their displayed PD values should be disregarded.
+The XGBoost booster uses native UBJSON with the original numeric scaling and country encoding stored
+as JSON, avoiding a cross-version scikit-learn pickle during serving.
+
+The API loads `app/bondora_assets/bondora_catboost_rating.cbm` and
+`app/bondora_assets/ratingwise_calibrators.json`. Set `BONDORA_MODEL_PATH` and
+`BONDORA_CALIBRATION_PATH` to override these paths. The Bondora model bundle is shipped with the
+API image and requires the ML dependencies in `requirements-ml.txt`. If loading fails, the endpoint
+returns 503. Input validation failures return 422. The pipeline and rationale are documented in
+`reports/bondora_personal/catboost_ratingwise_calibration/README.md`.
+
 From the repository root in PowerShell, install the interface dependencies and start FastAPI in mock mode.
 
 ```powershell

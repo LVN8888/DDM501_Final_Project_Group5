@@ -167,6 +167,16 @@ jobs:
           curl --fail --silent --show-error --max-time 5 \
             --header 'Content-Type: application/json' --data '{"features":{"initial_loan_duration":12}}' \
             http://127.0.0.1:8000/predict | jq -e '.model_version == "mock" and .probability == 0.25'
+          curl --fail --silent --show-error --max-time 10 \
+            --header 'Content-Type: application/json' \
+            --data '{"features":{"issued_amount":1000,"initial_loan_duration":36,"initial_interest_rate":0.15,"country":"Estonia","customer_risk_rating":"G"}}' \
+            http://127.0.0.1:8000/bondora/predict \
+            | jq -e '.calibration_method == "sigmoid" and .calibrated_pd12 > .raw_pd12'
+          curl --fail --silent --show-error --max-time 10 \
+            --header 'Content-Type: application/json' \
+            --data '{"features":{"issued_amount":1000,"initial_loan_duration":36,"initial_interest_rate":0.15,"country":"Estonia"}}' \
+            http://127.0.0.1:8000/bondora/predict-without-rating \
+            | jq -e '.model_version == "bondora-xgboost-4-v1" and .probability > 0 and .probability < 1'
       - name: Smoke-test the trained model
         if: needs.model.outputs.present == 'true'
         run: |
@@ -475,7 +485,9 @@ jobs:
       - name: Run serving, rule set, tracking and training tests on synthetic data
         run: |
           python -m pip install -r requirements.txt -r requirements-ml.txt
-          python -m unittest tests.test_serving tests.test_rules tests.test_tracking tests.test_investor -v
+          python -m unittest tests.test_serving tests.test_rules tests.test_tracking tests.test_investor \
+            tests.test_investor_catboost tests.test_bondora_pipeline tests.test_bondora_serving \
+            tests.test_survival_experiment -v
 
   publish:
     name: Publish API image to GHCR

@@ -14,9 +14,11 @@
 !app/**
 !ml/
 !ml/**
-# Only the investor champion; models/.gitignore keeps models/ present for COPY when there is none yet.
+# The investor champion; models/.gitignore keeps models/ present for COPY when there is none yet.
 !models/.gitignore
 !models/investor/manifest.json
 !models/investor/investor_credit_risk.joblib
+# Optional: without it, /survival answers 503.
+!models/survival/survival_credit_risk.joblib
 **/__pycache__/
 **/*.py[cod]

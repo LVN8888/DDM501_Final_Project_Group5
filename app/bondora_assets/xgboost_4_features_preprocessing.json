@@ -1,0 +1,36 @@
+{
+  "features": [
+    "issued_amount",
+    "initial_loan_duration",
+    "initial_interest_rate",
+    "country"
+  ],
+  "medians": [
+    1594.0,
+    60.0,
+    0.1877
+  ],
+  "mean": [
+    2236.029484584128,
+    50.39781250455121,
+    0.18902038579726801
+  ],
+  "scale": [
+    1823.9449356912223,
+    20.134479631253534,
+    0.04461713265738925
+  ],
+  "countries": [
+    "Estonia",
+    "Finland",
+    "Latvia",
+    "Netherlands",
+    "Spain"
+  ],
+  "source_versions": {
+    "xgboost": "3.4.1",
+    "scikit-learn": "1.10.0",
+    "numpy": "2.5.5"
+  },
+  "test_rows_sha256": "d87f66af674747e4dc4e8e4fc83de5b82d56c3dfe54528ac87cd3281490412a3"
+}
