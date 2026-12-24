@@ -19,7 +19,6 @@ TABLES = (
     "model_comparison",
     "evaluation",
     "validation_costs",
-    "one_class_folds",
     "feature_importance",
     "training_numeric",
     "training_categories",

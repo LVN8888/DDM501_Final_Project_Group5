@@ -5,13 +5,26 @@ import pandas as pd
 
 from ml.config import LOAN_INPUTS
 from ml.data_cleaning import RATINGS
-from ml.feature_engineering import engineer, num
+from ml.feature_engineering import engineer
 
 PRIOR = np.log(0.08 / 0.92)  # base margin of a loan whose 12 months are over
 
+# The numeric inputs of the trained survival models. Kept apart from ml.feature_engineering.num: when that list drops
+# a column, predict_pd would fill it with 0 for every loan and return wrong probabilities without an error.
+NUMERIC = [
+    "log_amount",
+    "log_income",
+    "initial_interest_rate",
+    "initial_loan_duration",
+    "income_missing",
+    "amount_to_income",
+    "payment_to_income",
+    "issue_month",
+]
+
 
 def encode(x):
-    base = x[num].assign(rating=x["customer_risk_rating"].map({r: i for i, r in enumerate(RATINGS)}))
+    base = x[NUMERIC].assign(rating=x["customer_risk_rating"].map({r: i for i, r in enumerate(RATINGS)}))
     return base.join(pd.get_dummies(x["country"], prefix="country", dtype=float))
 
 

@@ -74,11 +74,11 @@ def serving_levels(X_train):
     return {c: sorted(X_train[c].dropna().astype(str).str.strip().unique().tolist()) for c in CATEGORICAL}
 
 
-def monitoring_baseline(X_train, probabilities, cost_threshold):
+def monitoring_baseline(X_train, probabilities, threshold):
     """What the API compares live requests with: raw numeric inputs and the holdout approval rate."""
     return dict(
         numeric_features={c: dict(mean=float(X_train[c].mean()), stddev=float(X_train[c].std())) for c in NUMERIC},
-        approval_rate=float(np.mean(np.asarray(probabilities) < cost_threshold)),
+        approval_rate=float(np.mean(np.asarray(probabilities) < threshold)),
     )
 
 
@@ -99,21 +99,25 @@ def export_results(output, model, report, X_train, holdout, probabilities, table
             previous_threshold=report["previous_threshold"],
             f1_threshold=report["f1_threshold"],
             f2_threshold=report["f2_threshold"],
+            recall60_threshold=report["recall60_threshold"],
             target_recall=report["target_recall"],
             recall_floor=report["recall_floor"],
             threshold=report["threshold"],
+            threshold_rule=report.get("threshold_rule", "Maximum F2"),
             cost_threshold=report["cost_threshold"],
             reference_ap=report["reference_ap"],
             features=LOAN_INPUTS,
             target=LOAN_TARGET,
             name=report["selected_model"],
             levels=serving_levels(X_train),
-            monitoring=monitoring_baseline(X_train, probabilities, report["cost_threshold"]),
+            monitoring=monitoring_baseline(X_train, probabilities, report["threshold"]),
         ),
         path,
     )
     restored = joblib.load(path)
-    np.testing.assert_allclose(restored["model"].predict_proba(X_test.head())[:, 1], probabilities[:5])
+    sample = X_test.head()
+    scores = restored["model"].predict_proba(sample)[:, 1]
+    np.testing.assert_allclose(scores, probabilities[:5])
     # Explicit file list keeps previous row-level exports out of subsequent archives.
     with ZipFile(output.parent / (output.name + ".zip"), "w", ZIP_DEFLATED) as archive:
         for name in [*tables, "training_numeric", "training_categories"]:

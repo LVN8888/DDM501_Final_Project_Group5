@@ -9,6 +9,7 @@ from unittest.mock import patch
 from prometheus_client.parser import text_string_to_metric_families
 
 from app.main import app, get_bondora_service, get_prediction_service
+from app.rules import RuleSet
 from app.schemas import BondoraPredictionResponse, ModelInfo
 from app.service import (
     InvalidFeaturesError,
@@ -33,6 +34,8 @@ def policy_body(
         "reason_codes": list(reason_codes),
         "rules_not_evaluated": rules_not_evaluated,
         "rule_set_version": "RB-2.0",
+        "threshold": 0.5,
+        "rule_limits": {"max_auto_amount": 10000, "max_auto_term_months": 120, "high_risk_ratings": ["F", "G", "HR"]},
     }
 
 
@@ -264,6 +267,14 @@ class ApiTests(unittest.TestCase):
                 status, body = asyncio.run(request("POST", "/predict", {"features": features}))
                 self.assertEqual(status, 200)
                 self.assertEqual((body["decision"], body["reason_codes"]), (decision, codes))
+
+    def test_response_carries_the_limits_of_the_active_rule_set(self):
+        rules = RuleSet(version="RB-x", max_auto_amount=500, max_auto_term_months=12, high_risk_ratings=["E"])
+        app.dependency_overrides[get_prediction_service] = provide(PredictionService(FakeModel(), rule_set=rules))
+        _, body = asyncio.run(request("POST", "/predict", {"features": {"issued_amount": 600}}))
+        self.assertEqual(
+            body["rule_limits"], {"max_auto_amount": 500, "max_auto_term_months": 12, "high_risk_ratings": ["E"]}
+        )
 
     def test_model_input_errors_return_the_application(self):
         app.dependency_overrides[get_prediction_service] = lambda: PredictionService(ValidatingModel())

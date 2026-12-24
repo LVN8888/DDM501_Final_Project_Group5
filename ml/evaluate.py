@@ -5,6 +5,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 from sklearn.calibration import CalibrationDisplay
+from sklearn.frozen import FrozenEstimator
 from sklearn.metrics import (
     ConfusionMatrixDisplay,
     PrecisionRecallDisplay,
@@ -20,6 +21,7 @@ from sklearn.metrics import (
     recall_score,
     roc_auc_score,
 )
+from sklearn.model_selection import FixedThresholdClassifier
 
 from ml.config import LABELS, LOAN_INPUTS
 from ml.data import save_plot
@@ -41,14 +43,20 @@ def evaluate(holdout, cleaned, best_model, calibrated_model, winner, thresholds,
     y_test = holdout["risk"].to_numpy()
     y_prob = best_model.predict_proba(X_test)[:, 1]
     calibrated_prob = calibrated_model.predict_proba(X_test)[:, 1]
-    rules = {
+    cutoffs = {
         "Calibrated F1": ("f1_prediction", thresholds["f1_threshold"]),
         "Previous screening": ("previous_prediction", thresholds["previous_threshold"]),
-        "Screening": ("predicted_risk", thresholds["threshold"]),
-        "Maximum F2": ("f2_prediction", thresholds["f2_threshold"]),
+        "Screening": ("screening_prediction", thresholds["recall60_threshold"]),
+        "Maximum F2": ("predicted_risk", thresholds["threshold"]),
         "Calibrated cost": ("cost_prediction", thresholds["cost_threshold"]),
     }
-    predictions = {column: (calibrated_prob >= cutoff).astype(int) for column, cutoff in rules.values()}
+
+    def with_threshold(cutoff):
+        return FixedThresholdClassifier(
+            FrozenEstimator(calibrated_model), threshold=cutoff, response_method="predict_proba"
+        ).fit(X_test.iloc[:2], np.array([0, 1]))
+
+    predictions = {column: with_threshold(cutoff).predict(X_test) for column, cutoff in cutoffs.values()}
     y_pred = predictions["predicted_risk"]
     print(classification_report(y_test, y_pred, target_names=labels, zero_division=0))
 
@@ -79,7 +87,7 @@ def evaluate(holdout, cleaned, best_model, calibrated_model, winner, thresholds,
         metrics("Original 0.50", y_prob, y_prob >= 0.5, 0.5),
         metrics("Calibrated 0.50", calibrated_prob, calibrated_prob >= 0.5, 0.5),
     ]
-    for stage, (column, cutoff) in rules.items():
+    for stage, (column, cutoff) in cutoffs.items():
         rows.append(metrics(stage, calibrated_prob, predictions[column], cutoff))
     evaluation = pd.DataFrame(rows)
     print(

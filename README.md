@@ -52,9 +52,29 @@ After the checks pass on a push to `main`, the workflow publishes the tested ima
 
 ## Training and evaluation
 
-The model predicts whether an investor loan defaults within 12 months. [`ml/README.md`](ml/README.md) describes the twelve steps of `python -m ml.run` (data checks, chronological split, model comparison, tuning, calibration, the F1 and cost thresholds, evaluation and export). The workbook `data/loan_dataset_investor.xlsx` is git-ignored and never committed or uploaded to MLflow.
+The model predicts whether an investor loan defaults within 12 months. [`ml/README.md`](ml/README.md) describes the twelve steps of `python -m ml.run` (data checks, chronological split, issue-time feature engineering, model comparison, XGBoost tuning + weighted Soft Voting, Brier-gated calibration, Maximum F2 / recall / F1 / cost thresholds, evaluation and export). The workbook `data/loan_dataset_investor.xlsx` is git-ignored and never committed or uploaded to MLflow.
 
-`ml.run` saves `investor_credit_risk.joblib`, a bundle with the calibrated pipeline, the F1 `threshold`, the `cost_threshold` (lowest 5 × false negatives + false positives), the holdout average precision, the input columns, the accepted `levels` of `country` and `customer_risk_rating`, and a `monitoring` baseline (mean and standard deviation of each numeric input, and the approval rate at the cost threshold).
+The model uses only information known when a loan is issued. It receives seven raw inputs and derives 9 features from six of them (issued amount, term, interest rate, combined income, country and customer risk rating; the issue date is accepted but no longer used): log amount, log income, rate, term, amount-to-income and monthly payment-to-income ratios, the ordinal rating, `country` and the `country_rating` interaction. Time-of-day, weekend and income-missing flags were removed because a cross-validation ablation showed they changed average precision by at most 0.0003; the notebook [`eda/Credit_Risk_Assessment.ipynb`](eda/Credit_Risk_Assessment.ipynb) (Step 6) records the comparison.
+
+### Why most workbook columns are not used
+
+The `Loan Dataset` sheet has 30 columns. The model uses 7 of them as inputs (`LOAN_INPUTS` in [`ml/config.py`](ml/config.py)) and 1 as the target, `has_default_within_12_months`. `select_fields` in [`ml/data.py`](ml/data.py) drops the other 22 right after loading.
+
+The model scores a loan when it is issued, but the workbook is a snapshot taken on the extraction date. Most of its columns record what happened after issue (payments, debt, status). At scoring time a new loan has no such values, and several of them nearly give away the answer. Training on them would be data leakage: the model would look excellent in testing and be useless in production. Step 4 of the notebook records this check.
+
+| Group | Columns | Why it is excluded |
+|---|---|---|
+| Inputs (used) | `loan_issued_at`, `issued_amount`, `initial_loan_duration`, `initial_interest_rate`, `combined_income`, `country`, `customer_risk_rating` | Known at issue; kept |
+| Target (used) | `has_default_within_12_months` | The label; loans where it is still NULL are left out |
+| Outcome and default flags | `is_default`, `months_in_default`, `days_past_due_principal`, `debt_occured_date_local`, `loan_status`, `loan_status_risk` | Describe whether the loan has already defaulted, close to the answer itself |
+| Repayment history | `principal_paid_total`, `interest_paid_total`, `extra_interest_paid_total`, `late_fee_paid_total`, `maintenance_fee_paid_total`, `repaid_amount_total`, `principal_balance`, `principal_debt` | Running totals to the extraction date; low repayments and late fees reveal a default |
+| Loan lifecycle and schedule | `months_on_book`, `next_payment_nr`, `next_payment_date_local`, `nr_of_payments`, `loan_last_recorded_action_date_local` | Depend on how long the loan has run and what happened to it (for example, `next_payment_nr` is 0 for a defaulted loan) |
+| Early repayment | `early_repaid_at`, `is_early_repaid_within_14_days` | Future events; an early-repaid loan cannot default |
+| Uncertain timing | `projected_npv_return` | Not confirmed to be known at issue; it may be recalculated from later cash flows |
+
+Leaving these columns out makes the reported scores lower than a leaky model's, but they reflect how the model performs on new loans.
+
+`ml.run` saves `investor_credit_risk.joblib`, a bundle with the calibrated pipeline, the **Maximum F2** active `threshold` (`threshold_rule = "Maximum F2"`), the reference `recall60_threshold` / `previous_threshold` / `f1_threshold` / `f2_threshold`, the `cost_threshold` (lowest 5 × false negatives + false positives), the holdout average precision, the input columns, the accepted `levels` of `country` and `customer_risk_rating`, and a `monitoring` baseline (mean and standard deviation of each numeric input, and the approval rate at the active threshold).
 
 ### Investor CatBoost experiment
 
@@ -174,7 +194,7 @@ Without the file, `/survival` answers 503 and the rest of the API works as befor
 | `HIGH_RISK_RATING` | `customer_risk_rating` is `F`, `G` or `HR` |
 | `INCOME_UNKNOWN` | `combined_income` is `null` or absent (the model imputes it, a person should check it) |
 
-Without a reason code, a probability below the bundle's `cost_threshold` (0.5 for the mock) is approved and the rest is rejected. A rule whose field is missing or not usable (possible with the mock) does not fire and is listed in `rules_not_evaluated`.
+Without a reason code, a probability below the bundle's `threshold` (0.5 for the mock) is approved and the rest is rejected. So an application at 40% that fires a rule goes to a credit officer, while one at 20% that fires none can be rejected. The response also carries that `threshold` and the `rule_limits` applied, so a client can explain the decision. A rule whose field is missing or not usable (possible with the mock) does not fire and is listed in `rules_not_evaluated`.
 
 `/metrics` counts the policy beside the model metrics:
 
@@ -211,11 +231,13 @@ model, choose the **Investor loan** example to fill all seven fields. The [OpenA
 
 ## Credit risk interface
 
-The Streamlit interface calls `/health`, `/model/info`, and `/predict`. Its form opens with a sample loan and asks for
+The Streamlit interface calls `/predict`. Its form opens with a sample loan and asks for
 the seven loan fields: issue date, amount in EUR, term in months, yearly interest rate in percent, monthly income
-(or "Chưa rõ thu nhập", which sends no income), country and risk rating. It shows the probability of default, the
-decision with its reasons, and the rule set version. **Model ghép (survival)** in the sidebar sends the same form to
-`/survival/predict`.
+(or "Chưa rõ thu nhập", which sends no income), country and risk rating. It shows the decision and
+its reason, then the two steps behind it: each rule with its limit, and the probability of default against the model's
+threshold. For a referred application it also says what the probability alone would have decided.
+
+**Model ghép (survival)** at the top of the page sends the same form to `/survival/predict`.
 
 The interface also offers **Bondora PD12**, using the CatBoost model trained on loans already
 disbursed and the calibration selected separately for each rating. Enter the issued amount, initial
@@ -258,7 +280,7 @@ python -m streamlit run credit_risk_ui.py --server.address 127.0.0.1 --server.po
 ```
 
 Open the [interface](http://127.0.0.1:8501) and click **Đánh giá hồ sơ** to submit the sample. Mock mode
-returns a fixed 25% probability. To use another API instance, enter its address in the UI.
+returns a fixed 25% probability. To use another API instance, set `CREDIT_API_URL` before starting the UI.
 The UI also works with the trained model once the API reports that it is ready.
 On the deployed server, open the UI at `https://<API_HOST>/ui/`.
 

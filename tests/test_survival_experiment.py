@@ -111,6 +111,8 @@ class SurvivalExperimentTests(unittest.TestCase):
         loans["default_age"] = default_age.where(default_age <= age)
         loans["risk"] = bad.astype(float).where(age >= 12)
         x = encode(engineer(loans))
+        # Trained models expect these columns; predict_pd fills a missing one with 0 without an error.
+        self.assertLessEqual({"income_missing", "issue_month"}, set(x.columns))
         models, rows, labels = train_at(snapshot, loans, x)
         young = loans["risk"].iloc[rows].isna().to_numpy()
         self.assertEqual(labels[young].sum(), loans["default_age"].iloc[rows][young].notna().sum())

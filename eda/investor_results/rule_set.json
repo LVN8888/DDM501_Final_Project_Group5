@@ -1,0 +1,10 @@
+{
+  "version": "RB-2.0",
+  "max_auto_amount": 10000.0,
+  "max_auto_term_months": 120,
+  "high_risk_ratings": [
+    "F",
+    "G",
+    "HR"
+  ]
+}

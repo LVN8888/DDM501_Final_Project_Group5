@@ -6,10 +6,9 @@ from tempfile import TemporaryDirectory
 
 import joblib
 import matplotlib.pyplot as plt
-import pandas as pd
 
 from ml import tracking
-from ml.balancing import benchmark_one_class, compare_balancing
+from ml.balancing import compare_balancing
 from ml.baseline import baseline
 from ml.config import LOAN_INPUTS, OUTPUT, ROOT, WORKBOOK
 from ml.data import inspect_workbook, load_loans
@@ -43,16 +42,11 @@ def run(workbook=WORKBOOK, output=OUTPUT, trials=25, export_predictions=False, t
         pipelines, unweighted = compare_models(X_train, y_train, cv, joblib.Memory(folder, verbose=0))
         results = [majority, *compare_balancing(pipelines, unweighted, X_train, y_train, cv)]
         winner, comparison = tune(pipelines, results, X_train, y_train, cv, trials, output)
-        # Anomaly scores are a benchmark only and cannot enter probability calibration.
-        benchmark, folds = benchmark_one_class(X_train, y_train, cv)
-        comparison = pd.concat([comparison, pd.DataFrame([benchmark])]).sort_values(
-            "AP", ascending=False, ignore_index=True
-        )
         original, model, thresholds, costs = calibrate(pipelines[winner["Model"]], X_train, y_train, cv, output)
     report, evaluation, assessment, worst, probabilities = evaluate(
         holdout, cleaned, original, model, winner, thresholds, output
     )
-    tables = dict(model_comparison=comparison, evaluation=evaluation, validation_costs=costs, one_class_folds=folds)
+    tables = dict(model_comparison=comparison, evaluation=evaluation, validation_costs=costs)
     if export_predictions:
         tables.update(credit_risk_assessment=assessment, worst_errors=worst)
     export_results(output, model, report, X_train, holdout, probabilities, tables)

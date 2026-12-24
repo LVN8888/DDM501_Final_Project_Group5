@@ -9,7 +9,7 @@ from ml.split import prepare_loans as prepare_loans
 
 
 class FoldKNNImputer(TransformerMixin, BaseEstimator):
-    """Limit the donor pool without discarding any rows from model training."""
+    """Kept for backwards compatibility when loading previously pickled champion bundles."""
 
     def __init__(self, max_donors=None, random_state=42):
         self.max_donors = max_donors

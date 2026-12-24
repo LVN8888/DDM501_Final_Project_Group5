@@ -27,6 +27,7 @@ from app.schemas import (
     ModelInfo,
     PredictionRequest,
     PredictionResponse,
+    RuleLimits,
 )
 
 logger = logging.getLogger(__name__)
@@ -131,7 +132,7 @@ class TrainedModel:
         bundle = joblib.load(model_dir / BUNDLE_FILE)
         self.version: str = self.manifest["model_version"]
         self.name: str = bundle.get("name", "investor-credit-risk")
-        self.threshold: float = float(bundle["cost_threshold"])
+        self.threshold: float = float(bundle["threshold"])
         self.input_columns: list[str] = list(bundle["features"])
         self.levels: dict[str, list[str]] = bundle.get("levels") or {}
         self.monitoring: dict | None = bundle.get("monitoring")
@@ -410,6 +411,8 @@ class PredictionService:
             reason_codes=list(policy.reason_codes),
             rules_not_evaluated=outcome.not_evaluated,
             rule_set_version=self.rule_set.version,
+            threshold=self._model.threshold,
+            rule_limits=RuleLimits(**self.rule_set.model_dump(exclude={"version"})),
         )
         self.metrics.record(features, prediction)
         return prediction

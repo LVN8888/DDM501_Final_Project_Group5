@@ -14,6 +14,7 @@ WORKDIR /srv/trainer
 COPY requirements-ml.txt ./
 RUN python -m pip install --no-cache-dir -r requirements-ml.txt
 
+COPY app/rules/ app/rules/
 COPY ml/ ml/
 COPY pipeline/ pipeline/
 

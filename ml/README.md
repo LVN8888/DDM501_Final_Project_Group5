@@ -9,12 +9,12 @@ Each module follows one numbered step in [Credit_Risk_Assessment.ipynb](../eda/C
 | 2 | [data.py](data.py) | Inspect the workbook, validate fields and remove exact duplicates |
 | 3 | [split.py](split.py) | Filter labeled loans and reserve the newest 20% |
 | 4 | [eda.py](eda.py) | Explore training distributions and default rates |
-| 5 | [data_cleaning.py](data_cleaning.py) | Clean inputs, audit missing values and define fold-specific imputation |
-| 6 | [feature_engineering.py](feature_engineering.py) | Derive features, check signals and build preprocessing pipelines |
-| 7 | [baseline.py](baseline.py) | Score the majority baseline over five chronological folds |
-| 8 | [model_build.py](model_build.py) | Compare four classifier families |
-| 9 | [balancing.py](balancing.py) | Compare class weights and SMOTENC and benchmark a One-Class SVM |
-| 10 | [tuning.py](tuning.py) | Tune boosting, select a model, calibrate and choose thresholds |
+| 5 | [data_cleaning.py](data_cleaning.py) | Clean inputs and audit missing values |
+| 6 | [feature_engineering.py](feature_engineering.py) | Derive 9 issue-time inputs (log amount, log income, rate, term, amount/income and payment/income ratios, ordinal rating, `country`, `country_rating`), impute with median and build preprocessing pipelines. Time-of-day, weekend and income-missing flags were dropped after a CV ablation (AP change ≤ 0.0003); `engineer` still emits them, unused, so older pickled champions keep scoring |
+| 7 | [baseline.py](baseline.py) | Score the majority baseline over five chronological folds (AP, ROC-AUC, Brier) |
+| 8 | [model_build.py](model_build.py) | Compare four regularized classifier families and Soft Voting |
+| 9 | [balancing.py](balancing.py) | Compare class weights / `scale_pos_weight` and nominal-only SMOTENC |
+| 10 | [tuning.py](tuning.py) | Tune shallow XGBoost, evaluate weighted Soft Voting, run Brier-gated calibration and choose cutoffs |
 | 11 | [evaluate.py](evaluate.py) | Compare precision, recall, F1, F2, review volume and errors on the holdout |
 | 12 | [export.py](export.py) | Measure importance, profile inputs, export results and provide monthly monitoring |
 | 13 | [tracking.py](tracking.py) | Optional: record the run in MLflow and register the model |
@@ -36,29 +36,28 @@ Use a fresh output directory to avoid retaining files from previous runs.
 
 ## Model selection and screening
 
-The five expanding time folds measure average precision (AP) on later loans.
-The selection rule favors the first supervised candidate within 0.01 AP of the
-leader and at least 0.01 above the majority baseline. The One-Class SVM learns
-from earlier nondefaults in each fold. Its anomaly scores appear in
-`one_class_folds.csv` and `model_comparison.csv` for comparison only.
+The five expanding time folds measure average precision (AP), ROC-AUC and Brier score on later loans.
+Step 10 tunes shallow regularized `XGBoost` (`max_depth` in `[2, 3]`), adds weighted **`Tuned Soft Voting`**
+(`Logistic + Random Forest + Tuned XGBoost`, weights `[1, 1, 2]`), and selects the candidate with the highest
+mean CV AP (requiring at least 0.01 AP above the majority baseline).
 
-The first four validation blocks fit the sigmoid calibrator. The fifth sets
-the cutoffs below. The selected classifier is then refitted on all training loans.
-Flag a loan when its calibrated probability is at least the saved cutoff.
+The first four validation blocks fit **unregularized Platt sigmoid** (`C=1e9`) and **Isotonic regression**
+calibrators. The fifth block selects whichever option (`None (Raw)`, `Platt (unreg)`, or `Isotonic`) achieves
+the lowest validation **Brier score**, then sets the cutoffs below. The selected classifier is refitted on all
+training loans. Flag a loan when its calibrated probability is at least the saved cutoff.
 
 | Evaluation rule | Joblib key | How the cutoff is chosen |
 | --- | --- | --- |
-| Screening | `threshold` | Highest cutoff reaching `TARGET_RECALL = 0.60` on validation |
+| Maximum F2 (active default) | `threshold` / `f2_threshold` | Highest validation F2, giving recall more weight than precision |
+| Screening | `recall60_threshold` | Highest cutoff reaching `TARGET_RECALL = 0.60` on validation |
 | Previous screening | `previous_threshold` | Highest precision with at least 55% validation recall |
-| Maximum F2 | `f2_threshold` | Highest validation F2, giving recall more weight than precision |
 | Calibrated F1 | `f1_threshold` | Highest validation F1 |
 | Calibrated cost | `cost_threshold` | Lowest value of five times missed defaults plus false alarms on a 0.01 grid |
 
-Set the screening target in [config.py](config.py). It must exceed `RECALL_FLOOR`
-(0.50) and be at most 1. Actual recall can differ on later loans. The screening
-rule drives the confusion matrix, `predicted_risk` and the worst-error report.
-The API, approval monitoring and retraining comparison use `cost_threshold`.
-In older bundles, `threshold` held the F1 cutoff. New bundles store F1 separately.
+Set the screening recall reference target in [config.py](config.py). It must exceed `RECALL_FLOOR`
+(0.50) and be at most 1. Actual recall can differ on later loans. The **Maximum F2** rule drives `threshold`,
+the confusion matrix, `predicted_risk`, the worst-error report, the API and approval monitoring. The retraining
+comparison uses `cost_threshold`. In older bundles, `threshold` held either the F1 or 60%-recall screening cutoff.
 
 Use `figures/thresholds.png` and `validation_costs.csv` to inspect the validation
 tradeoff. The screening, F1 and F2 rules search all distinct validation scores,

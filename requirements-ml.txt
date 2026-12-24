@@ -1,6 +1,7 @@
 # Training (ml/), the retraining pipeline (pipeline/) and the API image.
 # Pinned exactly: models are pickled, so the trainer that saves them, CI that re-scores them
 # and the API that serves them must load them with the same versions.
+pydantic==2.14.4
 pandas==3.0.5
 numpy==2.5.3
 scikit-learn==1.9.1
