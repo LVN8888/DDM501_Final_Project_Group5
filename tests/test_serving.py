@@ -62,6 +62,7 @@ class ServingTests(unittest.TestCase):
                     "max_auto_term_months": 120,
                     "high_risk_ratings": ["F", "G", "HR"],
                 },
+                "explanation": None,
             },
         )
         self.serve(probability=0.25)  # threshold is 0.25: at the threshold the loan is rejected

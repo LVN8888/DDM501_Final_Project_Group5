@@ -36,6 +36,7 @@ def policy_body(
         "rule_set_version": "RB-2.0",
         "threshold": 0.5,
         "rule_limits": {"max_auto_amount": 10000, "max_auto_term_months": 120, "high_risk_ratings": ["F", "G", "HR"]},
+        "explanation": None,
     }
 
 

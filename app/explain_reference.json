@@ -1,0 +1,11 @@
+{
+  "about": "Typical applicant for SHAP explanations of bundles exported without explain_reference. Aggregates of the main pipeline's training split (loans issued 2023-10-01 onward, oldest 80%): medians of the numeric inputs, the most common country, the median rating. Not a real loan.",
+  "reference": {
+    "issued_amount": 1036.0,
+    "initial_loan_duration": 60.0,
+    "initial_interest_rate": 0.1805,
+    "combined_income": 2342.885,
+    "country": "Finland",
+    "customer_risk_rating": "B"
+  }
+}

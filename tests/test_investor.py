@@ -76,6 +76,13 @@ class LoanTests(unittest.TestCase):
                 bundle["levels"],
                 {"country": ["Estonia", "Finland"], "customer_risk_rating": ["AA", "B", "C", "D"]},
             )
+            # The typical applicant for explanations: one value per business field, categories the API accepts.
+            reference = bundle["explain_reference"]
+            self.assertEqual(len(reference), 6)
+            self.assertIn(reference["country"], bundle["levels"]["country"])
+            self.assertIn(reference["customer_risk_rating"], bundle["levels"]["customer_risk_rating"])
+            train, _ = split_loans(prepare_loans(raw))
+            self.assertEqual(reference["issued_amount"], float(train["issued_amount"].median()))
             baseline = bundle["monitoring"]["numeric_features"]
             self.assertEqual(
                 set(baseline), {"issued_amount", "initial_loan_duration", "initial_interest_rate", "combined_income"}
