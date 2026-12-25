@@ -4,6 +4,7 @@ import tests.requires_ml  # noqa: F401  (skips this module when requirements-ml.
 
 # isort: split
 import asyncio
+import json
 import os
 import tempfile
 import unittest
@@ -16,7 +17,14 @@ import pandas as pd
 from threadpoolctl import threadpool_limits
 
 from app.main import app, get_prediction_service
-from app.service import PredictionService, TrainedModel, UnconfiguredModel, baseline_for, create_model
+from app.service import (
+    PredictionService,
+    TrainedModel,
+    UnconfiguredModel,
+    baseline_for,
+    create_model,
+    load_operating_threshold,
+)
 from ml.config import LOAN_INPUTS
 from ml.run import run
 from tests.serving_fixtures import APPLICANT, VERSION, ConstantProbability, write_model_dir
@@ -163,6 +171,46 @@ class ServingTests(unittest.TestCase):
         with patch.dict(os.environ, {"MOCK_MODEL": "false"}):
             os.environ.pop("MODEL_DIR", None)
             self.assertIsInstance(create_model(), TrainedModel)
+
+    def test_the_operating_threshold_replaces_the_bundle_threshold(self):
+        model = TrainedModel(write_model_dir(self.directory / "investor", probability=0.2), operating_threshold=0.15)
+        app.dependency_overrides[get_prediction_service] = provide(PredictionService(model, baseline_for(model)))
+        status, body = self.predict()  # 0.2 is below the bundle's 0.25 but at or above the operating 0.15
+        self.assertEqual((status, body["decision"], body["threshold"]), (200, "reject", 0.15))
+        self.assertEqual(model.bundle_threshold, 0.25)
+        self.assertEqual(baseline_for(model).decision_threshold, 0.15)
+
+    def test_the_operating_threshold_file(self):
+        path = self.directory / "operating_threshold.json"
+        self.assertIsNone(load_operating_threshold(path))  # absent
+        for value in (None, 0.0908):
+            with self.subTest(value=value):
+                path.write_text(json.dumps({"threshold": value}), encoding="utf-8")
+                self.assertEqual(load_operating_threshold(path), value)
+        for bad in (0, 1, 1.5, "0.1", True):
+            with self.subTest(bad=bad):
+                path.write_text(json.dumps({"threshold": bad}), encoding="utf-8")
+                with self.assertRaises(ValueError):
+                    load_operating_threshold(path)
+
+    def test_the_committed_operating_threshold_is_valid(self):
+        threshold = load_operating_threshold()
+        self.assertTrue(threshold is None or 0 < threshold < 1)
+
+    def test_create_model_applies_the_operating_threshold(self):
+        directory = write_model_dir(self.directory / "investor")
+        path = self.directory / "operating_threshold.json"
+        with (
+            patch.dict(os.environ, {"MOCK_MODEL": "false", "MODEL_DIR": str(directory)}),
+            patch("app.service.OPERATING_THRESHOLD_FILE", path),
+        ):
+            path.write_text('{"threshold": 0.3}', encoding="utf-8")
+            self.assertEqual(create_model().threshold, 0.3)
+            path.write_text('{"threshold": null}', encoding="utf-8")
+            self.assertEqual(create_model().threshold, 0.25)
+            path.write_text('{"threshold": 2}', encoding="utf-8")
+            with self.assertLogs("app.service", "ERROR"):
+                self.assertIsInstance(create_model(), UnconfiguredModel)  # not ready: a deployment rolls back
 
 
 class RealBundleTests(unittest.TestCase):
