@@ -27,6 +27,7 @@ expect "ml/run.py" ml_tests=true pipeline=true pipeline_tests=true investor_mode
 expect "tests/test_serving.py" ml_tests=true image=true
 expect "tests/serving_fixtures.py" ml_tests=true
 expect "models/manifest.json" ml_tests=false image=false deploy=false
+expect "docs/openapi.json" api_tests=true image=true deploy=true pipeline=false
 expect "README.md" api_tests=false ml_tests=false pipeline=false pipeline_tests=false investor_model=false deploy=false
 expect ".github/workflows/retrain.yml" pipeline=true pipeline_tests=true deploy=false
 expect ".github/scripts/changed-areas.sh" investor_model=true pipeline_tests=true
