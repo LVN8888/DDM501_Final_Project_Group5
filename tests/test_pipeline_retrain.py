@@ -51,6 +51,7 @@ class RetrainTests(unittest.TestCase):
         for context in (
             patch.dict(os.environ, env),
             patch("pipeline.contract.MIN_BATCH_ROWS", 20),  # one loan a day keeps training fast
+            patch("pipeline.config.RETRAIN_TRIALS", 1),  # the server default (25) is too slow here
             threadpool_limits(1),
         ):
             context.__enter__()

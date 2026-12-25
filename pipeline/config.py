@@ -14,4 +14,5 @@ MIN_BATCH_ROWS = 100
 COST_IMPROVEMENT = 0.01
 AP_TOLERANCE = 0.01
 
-RETRAIN_TRIALS = int(os.environ.get("RETRAIN_TRIALS", "1"))
+# XGBoost search trials, 25 as in python -m ml.run, so a retrain can select Tuned Soft Voting.
+RETRAIN_TRIALS = int(os.environ.get("RETRAIN_TRIALS", "25"))

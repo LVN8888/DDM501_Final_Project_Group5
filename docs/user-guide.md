@@ -105,7 +105,7 @@ The model is retrained by `.github/workflows/retrain.yml`, never by hand on a la
 **What a run does.**
 
 1. Checks the batch against the data contract. A broken batch goes to `rejected/` and the run turns red.
-2. Writes the next data version and trains with `ml.run` (`RETRAIN_TRIALS` search trials per model family).
+2. Writes the next data version and trains with `ml.run` (`RETRAIN_TRIALS` XGBoost search trials, 25 by default).
 3. Scores the new model (challenger) and the current champion on the same holdout, the newest 20% of the data.
 4. Promotes only when the challenger's cost (5 × false negatives + false positives, at its cost threshold) is at least 1% lower and its AP at most 0.01 lower. Otherwise the result is `keep_champion` and nothing changes for the API.
 5. Logs the run in MLflow (`https://<MLFLOW_HOST>`) and pushes its metrics to the Pushgateway.

@@ -140,7 +140,7 @@ make ci                           # ruff + unit tests + promtool/amtool checks (
 | `CREDIT_API_URL` | UI | `http://127.0.0.1:8000` | the API the interface calls |
 | `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET` | `make pull-model`, bootstrap, trainer | none | Cloudflare R2 access (read-only is enough to pull) |
 | `MLFLOW_TRACKING_URI`, `MLFLOW_TRACKING_USERNAME`, `MLFLOW_TRACKING_PASSWORD` | `ml.run`, trainer | none | MLflow server; leave the URI empty to skip tracking |
-| `RETRAIN_TRIALS` | trainer | `1` | search trials per model family in a retraining run |
+| `RETRAIN_TRIALS` | trainer | `25` | XGBoost search trials in a retraining run, as in `python -m ml.run`; `1` is faster but cannot produce Tuned Soft Voting |
 
 Server-only settings (host names, passwords, Zalo) are in [`deploy/.env.example`](deploy/.env.example).
 
