@@ -27,6 +27,7 @@ MANIFEST_FILE = "manifest.json"
 BUNDLE_FILE = "investor_credit_risk.joblib"
 DEFAULT_MODEL_DIR = Path("models/investor")
 MOCK_BASELINE = Path("monitoring/mock_baseline.json")
+OPERATING_THRESHOLD_FILE = Path(__file__).with_name("operating_threshold.json")
 DATE = "loan_issued_at"
 CATEGORICAL = ("country", "customer_risk_rating")
 MAX_DURATION_MONTHS = 180
@@ -114,7 +115,8 @@ def _date(value: Any) -> datetime | None:
 class TrainedModel:
     """The investor champion: the bundle written by ``ml.export`` and the version from its manifest."""
 
-    def __init__(self, model_dir: Path) -> None:
+    def __init__(self, model_dir: Path, operating_threshold: float | None = None) -> None:
+        """``operating_threshold``, when given, decides instead of the bundle's own threshold."""
         # Imported here, so the mock mode runs without the ML packages.
         import joblib
 
@@ -122,7 +124,8 @@ class TrainedModel:
         bundle = joblib.load(model_dir / BUNDLE_FILE)
         self.version: str = self.manifest["model_version"]
         self.name: str = bundle.get("name", "investor-credit-risk")
-        self.threshold: float = float(bundle["threshold"])
+        self.bundle_threshold: float = float(bundle["threshold"])
+        self.threshold: float = self.bundle_threshold if operating_threshold is None else operating_threshold
         self.input_columns: list[str] = list(bundle["features"])
         self.levels: dict[str, list[str]] = bundle.get("levels") or {}
         self.monitoring: dict | None = bundle.get("monitoring")
@@ -238,17 +241,37 @@ def model_dir() -> Path:
     return Path(configured) if configured else DEFAULT_MODEL_DIR
 
 
+def load_operating_threshold(path: Path | None = None) -> float | None:
+    """The team's decision threshold for the trained model; None (file absent or null) keeps the bundle's."""
+    path = path or OPERATING_THRESHOLD_FILE
+    if not path.exists():
+        return None
+    value = json.loads(path.read_text(encoding="utf-8")).get("threshold")
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 < value < 1:
+        raise ValueError(f"{path.name}: threshold must be a number between 0 and 1 or null, got {value!r}")
+    return float(value)
+
+
 def create_model() -> ModelAdapter:
     if mock_enabled():
         return MockModel()
     directory = model_dir()
     try:
-        model = TrainedModel(directory)
+        # A bad threshold file leaves the model not ready, so a deployment fails its health check and rolls back.
+        model = TrainedModel(directory, load_operating_threshold())
     except Exception as exc:  # missing files or packages, a pickle from other library versions
         reason = f"Model could not be loaded from {directory}: {type(exc).__name__}: {exc}"
         logger.error(reason)
         return UnconfiguredModel(reason)
-    logger.info("Loaded model %s from %s", model.version, directory)
+    logger.info(
+        "Loaded model %s from %s, decision threshold %.4f (bundle %.4f)",
+        model.version,
+        directory,
+        model.threshold,
+        model.bundle_threshold,
+    )
     return model
 
 
