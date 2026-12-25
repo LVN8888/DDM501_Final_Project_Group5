@@ -1,32 +1,41 @@
 {
-  "model_version": "20261216T160528Z-ee735b0",
-  "model_key": "pipeline/investor/models/20261216T160528Z-ee735b0/investor_credit_risk.joblib",
-  "sha256": "fe08a9c2e0a9e0d813db719cb1c55e8f4223dd6f739927fb7043521725d2fb7e",
-  "data_version": 1,
-  "data_key": "pipeline/investor/datasets/v1/loans.parquet",
-  "batch": null,
-  "trigger": "bootstrap",
-  "mlflow_run_id": "613e6427e5394ec5a4a4be13d35d49bc",
-  "mlflow_model_version": 2,
+  "model_version": "20261225T214034Z-ad8321f",
+  "model_key": "pipeline/investor/models/20261225T214034Z-ad8321f/investor_credit_risk.joblib",
+  "sha256": "8a9d6b994fc7d53798b16a6a27447eb2d5676697e174ad7fe8d973e3815b6a76",
+  "data_version": 3,
+  "data_key": "pipeline/investor/datasets/v3/loans.parquet",
+  "batch": "2025-07",
+  "trigger": "batch",
+  "mlflow_run_id": "6460567340c4415a92789d34d2252bdb",
+  "mlflow_model_version": 4,
   "registered_model": "investor-credit-risk",
-  "train_commit": "ee735b065b9a",
+  "train_commit": "ad8321f16deb",
   "metrics": {
     "challenger": {
-      "rows": 47903,
-      "ap": 0.2060225677395521,
-      "auc": 0.7289729009159567,
-      "precision": 0.22631261315630657,
-      "recall": 0.3110312413602433,
-      "false_negatives": 2492,
-      "false_positives": 3846,
-      "cost": 16306
+      "rows": 54403,
+      "ap": 0.207426114695944,
+      "auc": 0.7328066089471786,
+      "precision": 0.27765567765567767,
+      "recall": 0.2639275766016713,
+      "false_negatives": 3171,
+      "false_positives": 2958,
+      "cost": 18813
     },
-    "champion": null
+    "champion": {
+      "rows": 54403,
+      "ap": 0.21464661811571256,
+      "auc": 0.7196356680894972,
+      "precision": 0.22736418511066397,
+      "recall": 0.34099350046425253,
+      "false_negatives": 2839,
+      "false_positives": 4992,
+      "cost": 19187
+    }
   },
   "decision": {
     "decision": "promote",
-    "cost_delta": null,
-    "ap_delta": null
+    "cost_delta": -374,
+    "ap_delta": -0.00722050341976857
   },
-  "promoted_at": "2026-12-16T16:17:52+00:00"
+  "promoted_at": "2026-12-25T21:58:38+00:00"
 }
