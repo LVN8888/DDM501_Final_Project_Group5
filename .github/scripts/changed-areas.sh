@@ -15,7 +15,8 @@ else
   while IFS= read -r path; do
     case "$path" in
       app/rules/*) api=true trainer=true ;;
-      app/* | requirements.txt | tests/test_api.py | tests/test_rules.py) api=true ;;
+      # tests/test_api.py compares docs/openapi.json with the spec app/ generates.
+      app/* | requirements.txt | tests/test_api.py | tests/test_rules.py | docs/openapi.json) api=true ;;
       ml/* | requirements-ml.txt | tests/test_serving.py | tests/serving_fixtures.py) ml=true ;;
       tests/test_tracking.py | tests/test_investor.py) ml=true ;;
       # The @champion the API serves: re-score it, then build and deploy the image with it.
