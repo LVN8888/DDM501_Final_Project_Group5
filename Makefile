@@ -14,7 +14,7 @@ ALERTMANAGER_IMAGE := quay.io/prometheus/alertmanager:v0.35.1
 MONITORING_MOUNT := --mount type=bind,source=$(CURDIR)/monitoring,target=/config,readonly --workdir /config
 
 .DEFAULT_GOAL := help
-.PHONY: help install install-dev lint format test eda pull-model \
+.PHONY: help install install-dev lint format test eda openapi pull-model \
         monitoring-check docker-build docker-run ci
 
 # $(info) is printed by make itself, so the spacing is the same in every shell.
@@ -30,6 +30,7 @@ help:
 	$(info $(I)monitoring-check  promtool / amtool checks, needs Docker)
 	$(info $(I)ci                lint + test + monitoring-check, as in CI)
 	$(info $(I)eda               run the EDA notebook and save its outputs)
+	$(info $(I)openapi           write the API's OpenAPI specification to docs/openapi.json)
 	$(info Model)
 	$(info $(I)pull-model        download the @champion of models/investor/manifest.json from R2, verify sha256)
 	$(info Container)
@@ -61,6 +62,10 @@ ifeq ($(wildcard $(EDA_NB)),)
 else
 	$(PYTHON) -m jupyter execute --inplace --timeout=600 $(EDA_NB)
 endif
+
+# docs/openapi.json is the committed copy of /openapi.json; tests/test_api.py fails when it is stale.
+openapi:
+	$(PYTHON) -c "import json, pathlib; from app.main import app; pathlib.Path('docs/openapi.json').write_text(json.dumps(app.openapi(), indent=2, ensure_ascii=False) + '\n', encoding='utf-8')"
 
 # Needs requirements-ml.txt and the R2_* variables of .env.example in the environment.
 pull-model:
