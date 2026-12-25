@@ -128,6 +128,67 @@
   },
   "components": {
     "schemas": {
+      "Explanation": {
+        "properties": {
+          "reference_probability": {
+            "type": "number",
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Reference Probability",
+            "description": "Probability of default the model gives the typical applicant."
+          },
+          "top_factors": {
+            "items": {
+              "$ref": "#/components/schemas/ExplanationFactor"
+            },
+            "type": "array",
+            "title": "Top Factors",
+            "description": "Up to three fields that raised the probability the most, largest first."
+          },
+          "other_contribution": {
+            "type": "number",
+            "title": "Other Contribution",
+            "description": "Sum of the remaining fields' contributions. reference_probability + top_factors + other_contribution = probability."
+          }
+        },
+        "type": "object",
+        "required": [
+          "reference_probability",
+          "top_factors",
+          "other_contribution"
+        ],
+        "title": "Explanation"
+      },
+      "ExplanationFactor": {
+        "properties": {
+          "field": {
+            "type": "string",
+            "title": "Field",
+            "description": "Application field, as in the request."
+          },
+          "value": {
+            "title": "Value",
+            "description": "The application's value (null for unknown income)."
+          },
+          "reference_value": {
+            "title": "Reference Value",
+            "description": "The typical applicant's value."
+          },
+          "contribution": {
+            "type": "number",
+            "title": "Contribution",
+            "description": "Probability points this field adds, compared with the typical applicant (exact SHAP value)."
+          }
+        },
+        "type": "object",
+        "required": [
+          "field",
+          "value",
+          "reference_value",
+          "contribution"
+        ],
+        "title": "ExplanationFactor"
+      },
       "ModelInfo": {
         "properties": {
           "ready": {
@@ -245,6 +306,17 @@
           "rule_limits": {
             "$ref": "#/components/schemas/RuleLimits",
             "description": "The rule set's limits, as applied to this application."
+          },
+          "explanation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Explanation"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only for decision = reject from the trained model: the fields that pushed the probability above the threshold, compared with a typical applicant (medians of training data, not a real loan). Null otherwise, or if it could not be computed."
           }
         },
         "type": "object",

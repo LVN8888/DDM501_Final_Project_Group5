@@ -2,6 +2,7 @@
 
 import os
 from datetime import date
+from decimal import ROUND_HALF_UP, Decimal
 from html import escape
 from typing import Any
 
@@ -9,7 +10,7 @@ import requests
 import streamlit as st
 from pydantic import ValidationError
 
-from app.schemas import TRAINED_MODEL_FEATURES_EXAMPLE, PredictionResponse, RuleLimits
+from app.schemas import TRAINED_MODEL_FEATURES_EXAMPLE, Explanation, PredictionResponse, RuleLimits
 
 API_URL = os.environ.get("CREDIT_API_URL", "http://127.0.0.1:8000").strip().rstrip("/")
 
@@ -30,6 +31,15 @@ DECISIONS = {
     "approve": "Phê duyệt",
     "refer": "Chuyển chuyên viên thẩm định",
     "reject": "Từ chối",
+}
+# Labels of the fields an explanation can name, as on the form and in the rule table.
+FIELDS = {
+    "issued_amount": "Số tiền vay",
+    "initial_loan_duration": "Thời hạn",
+    "initial_interest_rate": "Lãi suất",
+    "combined_income": "Thu nhập tháng",
+    "country": "Quốc gia",
+    "customer_risk_rating": "Hạng rủi ro",
 }
 
 # Browser tab icon: the result ring with its threshold mark, on a tile that shows on light and dark tabs.
@@ -73,6 +83,13 @@ STYLE = """
 .sheet .key { display: flex; align-items: center; gap: 0.6rem; font-weight: 600; }
 .sheet .key::before { content: ""; width: 3px; height: 1.2rem; background: #1b1f24; }
 .sheet .risk p { margin: 0.5rem 0 0; }
+.sheet .why { margin-top: 1.75rem; }
+.sheet .why > p { margin: 0.6rem 0 0.25rem; }
+.sheet .why table { margin-bottom: 0.5rem; }
+.sheet .why th { white-space: nowrap; }
+.sheet .why td.bar { width: 28%; }
+.sheet .why td.bar span { display: block; height: 0.6rem; border-radius: 2px; background: var(--tone); }
+.sheet .note { font-size: 0.85rem; }
 @media (max-width: 640px) { .sheet .risk { flex-direction: column; align-items: flex-start; gap: 1rem; } }
 </style>
 """
@@ -169,6 +186,58 @@ def vn_percent(value: float) -> str:
     return f"{value:.1%}".replace(".", ",")
 
 
+def vn_points(value: float) -> str:
+    """0.1135 -> "+11,4 điểm": percentage points of probability, rounded half up from the decimal value."""
+    points = (Decimal(repr(value)) * 100).quantize(Decimal("0.1"), rounding=ROUND_HALF_UP)
+    sign = "−" if points < 0 else "+"
+    return f"{sign}{vn_number(float(abs(points)))} điểm"
+
+
+def field_value(field: str, value: Any) -> str:
+    """An application or typical-applicant value, written as on the form."""
+    if value is None:
+        return "Chưa rõ"
+    if field in ("issued_amount", "combined_income"):
+        return f"{vn_number(round(float(value)))} EUR"
+    if field == "initial_loan_duration":
+        return f"{round(float(value))} tháng"
+    if field == "initial_interest_rate":
+        return f"{vn_number(float(value) * 100)}%"
+    if field == "country":
+        return COUNTRIES.get(value, str(value))
+    return str(value)
+
+
+def explanation_block(explanation: Explanation, probability: float) -> str:
+    """Step 3 of a rejection: the fields that raised the probability most, against the typical applicant."""
+    typical = Decimal(repr(explanation.reference_probability)).quantize(Decimal("0.001"), ROUND_HALF_UP)
+    largest = max((factor.contribution for factor in explanation.top_factors), default=0)
+    rows = []
+    for factor in explanation.top_factors:
+        width = f"{round(100 * factor.contribution / largest, 1):g}" if largest > 0 else "0"
+        label = FIELDS.get(factor.field, factor.field)
+        value = escape(field_value(factor.field, factor.value))
+        reference = escape(field_value(factor.field, factor.reference_value))
+        rows.append(
+            f'<tr><th scope="row">{escape(label)}</th>'
+            f'<td>{value} <span class="muted">(điển hình {reference})</span></td>'
+            f'<td class="bar"><span style="width:{width}%"></span></td>'
+            f"<td>{vn_points(factor.contribution)}</td></tr>"
+        )
+    rows.append(
+        f'<tr><th scope="row" class="muted">Các trường còn lại</th><td></td><td class="bar"></td>'
+        f'<td class="muted">{vn_points(explanation.other_contribution)}</td></tr>'
+    )
+    return f"""
+  <div class="why">
+    <div class="step"><span>3. Yếu tố làm tăng rủi ro</span></div>
+    <p>Hồ sơ điển hình có xác suất vỡ nợ {vn_percent(float(typical))}, hồ sơ này {vn_percent(probability)}.</p>
+    <table>{"".join(rows)}</table>
+    <p class="muted note">Mỗi con số là phần xác suất (điểm phần trăm) mà trường đó cộng thêm so với hồ sơ điển hình
+    (giá trị SHAP). Hồ sơ điển hình lấy giá trị phổ biến của dữ liệu huấn luyện, không phải một khoản vay thật.</p>
+  </div>"""
+
+
 def rule_rows(features: dict[str, Any], limits: RuleLimits) -> list[tuple[str, str, str, str, str]]:
     """Per rule, in policy order: code, name, the applicant's value, the limit, and why it needs a person."""
     amount, months = features["issued_amount"], features["initial_loan_duration"]
@@ -207,7 +276,8 @@ def rule_rows(features: dict[str, Any], limits: RuleLimits) -> list[tuple[str, s
 
 
 def result_sheet(features: dict[str, Any], result: PredictionResponse) -> str:
-    """The decision, then the two steps behind it in the order the policy applies them."""
+    """The decision, then the two steps behind it in the order the policy applies them, and for a rejection
+    the API's explanation of what raised the probability."""
     rows = rule_rows(features, result.rule_limits)
     referred = result.decision == "refer"
     below = result.probability < result.threshold
@@ -236,6 +306,7 @@ def result_sheet(features: dict[str, Any], result: PredictionResponse) -> str:
     hit_count = f"Chạm {hits}/{len(rows)}" if hits else "Không chạm"
     for_reference = " (để tham khảo)" if referred else ""
     ring = f"--probability:{result.probability:.2%};--threshold:{result.threshold * 100:.2f}"
+    why = explanation_block(result.explanation, result.probability) if result.explanation else ""
     return f"""
 <div class="sheet {result.decision}">
   <div class="verdict">
@@ -249,7 +320,7 @@ def result_sheet(features: dict[str, Any], result: PredictionResponse) -> str:
       <span class="arc"></span><span class="mark"></span>{probability}
     </div>
     <div><div class="key">Ngưỡng {threshold}</div><p>{note}</p></div>
-  </div>
+  </div>{why}
 </div>
 """
 
@@ -276,7 +347,9 @@ def main() -> None:
                     "Hồ sơ được xét theo hai bước:\n\n"
                     "1. **Quy tắc bắt buộc.** Chạm một quy tắc thì chuyển chuyên viên, dù xác suất cao hay thấp.\n"
                     "2. **Xác suất vỡ nợ.** Nếu không chạm quy tắc, xác suất dưới ngưỡng được phê duyệt, "
-                    "từ ngưỡng trở lên bị từ chối."
+                    "từ ngưỡng trở lên bị từ chối.\n\n"
+                    "Khi hồ sơ bị từ chối, trang cho biết các trường làm tăng xác suất nhiều nhất "
+                    "so với một hồ sơ điển hình."
                 )
             return
 
