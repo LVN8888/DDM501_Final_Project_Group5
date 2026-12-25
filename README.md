@@ -305,7 +305,9 @@ The Streamlit interface calls `/predict`. Its form opens with a sample loan and 
 the seven loan fields: issue date, amount in EUR, term in months, yearly interest rate in percent, monthly income
 (or "Chưa rõ thu nhập", which sends no income), country and risk rating. It shows the decision and
 its reason, then the two steps behind it: each rule with its limit, and the probability of default against the model's
-threshold. For a referred application it also says what the probability alone would have decided.
+threshold. For a referred application it also says what the probability alone would have decided. For a rejection
+by the trained model it lists the fields that raised the probability most against a typical applicant (the API's
+`explanation`).
 From the repository root in PowerShell, install the interface dependencies and start FastAPI in mock mode.
 
 ```powershell

@@ -33,6 +33,7 @@ Open `https://<API_HOST>/ui/` on the server, or http://127.0.0.1:8501 locally (s
    - **step 1, rules**: each rule with its limit and whether it fired;
    - **step 2, model**: the probability of default against the threshold;
    - for a referred application, what the probability alone would have decided.
+   - for a rejected application, **step 3**: the fields that raised the probability most compared with a typical applicant, in percentage points.
 
 ### 1.3 The API
 

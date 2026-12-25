@@ -83,6 +83,7 @@ Swagger UI offers three ready examples: **Investor loan**, **Investor loan, inco
 | `rule_set_version` | string | `RB-2.0` |
 | `threshold` | number 0–1 | The model's screening threshold (Maximum F2 rule for the trained model, `0.5` for the mock) |
 | `rule_limits` | object | `max_auto_amount`, `max_auto_term_months`, `high_risk_ratings` as applied |
+| `explanation` | object or null | Only for `reject` from the trained model: the fields that raised the probability most, see below. `null` otherwise, or if it could not be computed |
 
 ```json
 {
@@ -124,6 +125,26 @@ Example, 15,000 EUR to an `HR` customer with no income:
   "rule_limits": {"max_auto_amount": 10000.0, "max_auto_term_months": 120, "high_risk_ratings": ["F", "G", "HR"]}
 }
 ```
+
+**Why a rejection was made (`explanation`)**
+
+For a `reject` the trained model also says which fields pushed the probability up. It compares the application with a typical applicant (medians of the training data, the most common country and the median rating: 1,036 EUR, 60 months, 18.05%, 2,342.89 EUR income, Finland, rating B) and splits the difference in probability between the six fields with exact SHAP values. `reference_probability` + the contributions + `other_contribution` = `probability`.
+
+Example, the champion on a made-up applicant (6,000 EUR, 60 months, 32%, 900 EUR income, Spain, rating E):
+
+```json
+"explanation": {
+  "reference_probability": 0.0765,
+  "top_factors": [
+    {"field": "customer_risk_rating", "value": "E", "reference_value": "B", "contribution": 0.1705},
+    {"field": "country", "value": "Spain", "reference_value": "Finland", "contribution": 0.1135},
+    {"field": "issued_amount", "value": 6000.0, "reference_value": 1036.0, "contribution": 0.0892}
+  ],
+  "other_contribution": 0.0936
+}
+```
+
+`top_factors` lists up to three fields with a positive contribution, largest first. The explanation never changes the decision. The design is in [`docs/responsible-ai.md`](responsible-ai.md), section 2.
 
 The limits live in `app/rules/rule_set.json`; `RULE_SET_PATH` points the API to another file. Changing them needs no retraining, only a restart.
 
