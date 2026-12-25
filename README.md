@@ -136,6 +136,7 @@ make ci                           # ruff + unit tests + promtool/amtool checks (
 | `MOCK_MODEL` | API | `false` | `true` serves a fixed probability of 0.25 with threshold 0.5 |
 | `MODEL_DIR` | API | `models/investor` | folder with `manifest.json` and `investor_credit_risk.joblib` |
 | `RULE_SET_PATH` | API | `app/rules/rule_set.json` | another credit rule set file |
+| (file) `app/operating_threshold.json` | API | `0.0908` | decision threshold of the trained model; `null` serves the bundle's Maximum F2 threshold |
 | `MONITORING_BASELINE_PATH` | API | from the bundle, or `monitoring/mock_baseline.json` | training baseline for drift and approval-rate metrics |
 | `CREDIT_API_URL` | UI | `http://127.0.0.1:8000` | the API the interface calls |
 | `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET` | `make pull-model`, bootstrap, trainer | none | Cloudflare R2 access (read-only is enough to pull) |
@@ -264,7 +265,7 @@ Country and rating are matched without regard to case against the `levels` store
 | `HIGH_RISK_RATING` | `customer_risk_rating` is `F`, `G` or `HR` |
 | `INCOME_UNKNOWN` | `combined_income` is `null` or absent (the model imputes it, a person should check it) |
 
-Without a reason code, a probability below the bundle's `threshold` (0.5 for the mock) is approved and the rest is rejected. So an application at 40% that fires a rule goes to a credit officer, while one at 20% that fires none can be rejected. The response also carries that `threshold` and the `rule_limits` applied, so a client can explain the decision. A rule whose field is missing or not usable (possible with the mock) does not fire and is listed in `rules_not_evaluated`.
+Without a reason code, a probability below the decision threshold is approved and the rest is rejected. For the trained model the threshold is the one the team set in [`app/operating_threshold.json`](app/operating_threshold.json) (0.0908, the Maximum F2 threshold of the evaluation in the report), not the bundle's own `threshold`, which a retrain re-selects each time; `null` there serves the bundle's. Changing it needs no retraining and deploys like any change to `app/`. The mock uses 0.5. So an application at 40% that fires a rule goes to a credit officer, while one at 20% that fires none can be rejected. The response also carries that `threshold` and the `rule_limits` applied, so a client can explain the decision. A rule whose field is missing or not usable (possible with the mock) does not fire and is listed in `rules_not_evaluated`.
 
 `/metrics` counts the policy beside the model metrics:
 
@@ -386,7 +387,7 @@ Once the API is `UP`, stop FastAPI and watch `CreditAPIDown` move from `pending`
 - `CreditMedianPDHigh` checks the histogram estimate of median probability of default over the last ten minutes against `0.6`. It uses successful predictions for the active model and requires an estimated 20 or more predictions in that window.
 - `CreditApprovalRateDeviation` compares the ten-minute approval rate against the active model's training approval rate. It requires an estimated 20 or more decisions and fires for a deviation greater than 15 percentage points. Here, an approval means the prediction's probability of default is below the model's decision threshold.
 
-Drift and approval metrics need no setting. The mock model uses the [mock baseline](monitoring/mock_baseline.json); the trained model's baseline is built from its bundle (its version, cost threshold, approval rate at that threshold, and the training mean and standard deviation of the four numeric inputs). To use another baseline, set `MONITORING_BASELINE_PATH` to a JSON file in the format of the mock baseline before starting FastAPI.
+Drift and approval metrics need no setting. The mock model uses the [mock baseline](monitoring/mock_baseline.json); the trained model's baseline is built from its bundle (its version, the decision threshold above, the approval rate the bundle recorded at its own threshold, and the training mean and standard deviation of the four numeric inputs). When `app/operating_threshold.json` differs from the bundle's threshold, that training approval rate was measured at the bundle's threshold, so `CreditApprovalRateDeviation` compares against a slightly different reference. To use another baseline, set `MONITORING_BASELINE_PATH` to a JSON file in the format of the mock baseline before starting FastAPI.
 
 ```powershell
 $env:MOCK_MODEL = "true"

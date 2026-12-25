@@ -1,0 +1,4 @@
+{
+  "about": "Decision threshold of the trained model in the API: a probability of default below it is approved, at or above it rejected (when no rule fires). Set by the team, not by retraining: it replaces the bundle's own Maximum F2 threshold, which moves with every retrain (0.0908 in the evaluation on the full workbook, 0.0783 for the model trained on data v3). 0.0908 is the Maximum F2 threshold of the evaluation presented in the report and the slides. null serves the bundle's threshold. The mock keeps 0.5.",
+  "threshold": 0.0908
+}
