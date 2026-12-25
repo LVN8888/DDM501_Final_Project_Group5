@@ -1,0 +1,9 @@
+field,value,shap
+issued_amount,2500,0.016006586598359133
+initial_loan_duration,36,-0.020760801647439056
+initial_interest_rate,0.18,-0.00042260103175027373
+combined_income,2500.0,-0.00896057728823169
+country,Finland,-0.0047302993112371804
+customer_risk_rating,B,-0.0019864692816137855
+base (background average),,0.08756626256806795
+probability,,0.06671210060615505

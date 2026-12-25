@@ -48,6 +48,30 @@ class RuleLimits(BaseModel):
     high_risk_ratings: list[str] = Field(description="Ratings that always go to a credit officer.")
 
 
+class ExplanationFactor(BaseModel):
+    field: str = Field(description="Application field, as in the request.")
+    value: Any = Field(description="The application's value (null for unknown income).")
+    reference_value: Any = Field(description="The typical applicant's value.")
+    contribution: float = Field(
+        description="Probability points this field adds, compared with the typical applicant (exact SHAP value)."
+    )
+
+
+class Explanation(BaseModel):
+    reference_probability: float = Field(
+        ge=0, le=1, description="Probability of default the model gives the typical applicant."
+    )
+    top_factors: list[ExplanationFactor] = Field(
+        description="Up to three fields that raised the probability the most, largest first."
+    )
+    other_contribution: float = Field(
+        description=(
+            "Sum of the remaining fields' contributions. reference_probability + top_factors + "
+            "other_contribution = probability."
+        )
+    )
+
+
 class PredictionResponse(BaseModel):
     probability: float = Field(ge=0, le=1, description="Estimated probability of default.")
     model_version: str = Field(description="Version of the model that produced the prediction.")
@@ -71,6 +95,14 @@ class PredictionResponse(BaseModel):
         description="The model's screening threshold. It decides only when no reason code fired.", ge=0, le=1
     )
     rule_limits: RuleLimits = Field(description="The rule set's limits, as applied to this application.")
+    explanation: Explanation | None = Field(
+        default=None,
+        description=(
+            "Only for decision = reject from the trained model: the fields that pushed the probability above "
+            "the threshold, compared with a typical applicant (medians of training data, not a real loan). "
+            "Null otherwise, or if it could not be computed."
+        ),
+    )
 
 
 class ModelInfo(BaseModel):

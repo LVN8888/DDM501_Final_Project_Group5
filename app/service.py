@@ -19,7 +19,7 @@ from typing import Any, Protocol
 
 from app.prediction_metrics import FeatureBaseline, MonitoringBaseline, PredictionMetrics
 from app.rules import RuleSet, decide, evaluate_rules, load_rule_set
-from app.schemas import ModelInfo, PredictionRequest, PredictionResponse, RuleLimits
+from app.schemas import Explanation, ModelInfo, PredictionRequest, PredictionResponse, RuleLimits
 
 logger = logging.getLogger(__name__)
 
@@ -143,6 +143,13 @@ class TrainedModel:
                 "and feature drift is not reported",
                 self.version,
             )
+        self.explainer = None
+        try:
+            from app.explain import ReferenceExplainer, load_reference
+
+            self.explainer = ReferenceExplainer(self.pipeline, load_reference(bundle))
+        except Exception as exc:  # shap missing or a bad reference: serve without explanations
+            logger.warning("Bundle %s is served without explanations: %s: %s", self.version, type(exc).__name__, exc)
 
     def get_info(self) -> ModelInfo:
         return ModelInfo(ready=True, name=self.name, version=self.version)
@@ -214,6 +221,13 @@ class TrainedModel:
         probability = float(self.pipeline.predict_proba(row)[0, 1])
         return ModelScore(probability=probability, model_version=self.version)
 
+    def explain(self, features: dict[str, Any]) -> Explanation | None:
+        """The fields that raised the probability, compared with the typical applicant; None without an explainer."""
+        if self.explainer is None:
+            return None
+        row = self.validate(features)
+        return self.explainer.explain(row, row[DATE])
+
 
 def mock_enabled() -> bool:
     return os.getenv("MOCK_MODEL", "false").strip().lower() == "true"
@@ -271,7 +285,7 @@ class PredictionService:
     def predict(self, request: PredictionRequest) -> PredictionResponse:
         if not self._model.get_info().ready:
             raise ModelNotReadyError("Model is not configured yet.")  # the cause is in the startup log
-        # TODO: Add risk level, batch scoring and SHAP explanations.
+        # TODO: Add risk level and batch scoring.
         features = request.features
         self._check(features)
         score = self._model.predict(features)
@@ -286,9 +300,21 @@ class PredictionService:
             rule_set_version=self.rule_set.version,
             threshold=self._model.threshold,
             rule_limits=RuleLimits(**self.rule_set.model_dump(exclude={"version"})),
+            explanation=self._explain(features) if policy.decision == "reject" else None,
         )
         self.metrics.record(features, prediction)
         return prediction
+
+    def _explain(self, features: dict[str, Any]) -> Explanation | None:
+        """An explanation never changes the decision and never fails the request."""
+        explain = getattr(self._model, "explain", None)
+        if explain is None:
+            return None
+        try:
+            return explain(features)
+        except Exception:
+            logger.exception("Could not explain a rejected application")
+            return None
 
     def _check(self, features: dict[str, Any]) -> None:
         """The model's own input checks (none in mock mode)."""

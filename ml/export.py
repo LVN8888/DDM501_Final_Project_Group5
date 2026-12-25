@@ -13,7 +13,7 @@ from sklearn.metrics import average_precision_score, brier_score_loss
 
 from ml.config import CATEGORICAL, LOAN_INPUTS, LOAN_TARGET, NUMERIC, SEED
 from ml.data import save_plot
-from ml.data_cleaning import clean
+from ml.data_cleaning import RATINGS, clean
 
 
 def importance(calibrated_model, X_test, y_test, output):
@@ -82,6 +82,19 @@ def monitoring_baseline(X_train, probabilities, threshold):
     )
 
 
+def explain_reference(X_train):
+    """The typical applicant the API explains a rejection against: aggregates only, never a real loan.
+
+    Medians of the numeric inputs, the most common country and the median rating (ratings are ordered).
+    """
+    x = clean(X_train)
+    reference = {c: float(x[c].median()) for c in NUMERIC}
+    reference["country"] = str(X_train["country"].dropna().astype(str).str.strip().mode().iloc[0])
+    codes = pd.Categorical(x["customer_risk_rating"].dropna(), categories=RATINGS, ordered=True).codes
+    reference["customer_risk_rating"] = RATINGS[int(np.median(codes))]
+    return reference
+
+
 def export_results(output, model, report, X_train, holdout, probabilities, tables):
     X_test = holdout[LOAN_INPUTS]
     tables["feature_importance"] = importance(model, X_test, holdout["risk"].to_numpy(), output)
@@ -111,6 +124,7 @@ def export_results(output, model, report, X_train, holdout, probabilities, table
             name=report["selected_model"],
             levels=serving_levels(X_train),
             monitoring=monitoring_baseline(X_train, probabilities, report["threshold"]),
+            explain_reference=explain_reference(X_train),
         ),
         path,
     )
