@@ -292,6 +292,11 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertTrue({"/health", "/model/info", "/predict"}.issubset(body["paths"]))
 
+    def test_committed_openapi_is_current(self):
+        _, body = asyncio.run(request("GET", "/openapi.json"))
+        committed = json.loads((Path(__file__).parent.parent / "docs" / "openapi.json").read_text(encoding="utf-8"))
+        self.assertEqual(committed, body, "docs/openapi.json is stale: run make openapi")
+
 
 if __name__ == "__main__":
     unittest.main()

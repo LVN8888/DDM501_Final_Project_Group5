@@ -1,4 +1,148 @@
-# DDM501_Final_Project_Group5
+# Credit Risk MLOps · DDM501 Final Project, Group 5
+
+An end-to-end MLOps system for **credit risk assessment** (project topic 4, Finance & Banking). For each online loan application it estimates the probability that the loan defaults within 12 months, applies a transparent credit rule set, and returns `approve`, `reject` or `refer` (to a credit officer) with the reasons. Around the model, the repository automates testing, deployment, monitoring, alerting and retraining with champion/challenger promotion.
+
+| | |
+|---|---|
+| **Data** | The investor `Loan Dataset` workbook (30 columns, one row per loan). Only the 7 fields known at issue are used; the workbook is git-ignored and never uploaded |
+| **Model** | scikit-learn / XGBoost pipeline chosen by average precision on time-ordered cross-validation, calibrated, with a Maximum F2 threshold ([`ml/README.md`](ml/README.md)) |
+| **Serving** | FastAPI (`/predict`, Swagger UI at `/docs`) and a Streamlit interface, in Docker behind Caddy |
+| **MLOps** | GitHub Actions CI/CD, MLflow tracking and registry, Cloudflare R2 for data and model versions, nightly retraining with a promotion pull request |
+| **Monitoring** | Prometheus, Alertmanager, Grafana, drift and approval-rate alerts, Zalo notifications |
+
+**Team:** Nguyễn Mạnh Cường, Trịnh Hữu Tuấn, Nguyễn Lê Tấn Nghiệp, Lê Văn Nguyên. **Lecturer:** TS. Huỳnh Công Việt Ngữ.
+
+## Documentation
+
+| Document | For |
+|---|---|
+| This README | setup, CI/CD, training, serving, monitoring |
+| [`docs/api.md`](docs/api.md) and [`docs/openapi.json`](docs/openapi.json) | API reference: endpoints, fields, decisions, errors, metrics; OpenAPI 3.1 specification |
+| [`docs/user-guide.md`](docs/user-guide.md) | user guide for deployment and operation: releasing, rolling back, retraining, alerts, troubleshooting |
+| [`deploy/README.md`](deploy/README.md) | the single-server deployment, secrets and server commands |
+| [`ml/README.md`](ml/README.md) | the twelve training steps and the retraining run |
+| [`eda/Credit_Risk_Assessment.ipynb`](eda/Credit_Risk_Assessment.ipynb) | EDA and the model comparison, end to end |
+| [`docs/superpowers/specs/`](docs/superpowers/specs/) | design documents |
+
+## Architecture
+
+```mermaid
+flowchart LR
+    user["Credit officer / client"] -->|HTTPS| caddy[Caddy]
+    caddy --> ui[Streamlit UI]
+    caddy --> api["FastAPI<br/>rules RB-2.0 + model"]
+    ui --> api
+    api -->|"/metrics"| prom[Prometheus]
+    push[Pushgateway] --> prom
+    prom --> am[Alertmanager] --> recv[Alert receiver] --> zalo[Zalo]
+    prom --> graf[Grafana]
+
+    subgraph GitHub
+      ci[CI/CD workflow] --> ghcr[GHCR image]
+      rt[Retrain workflow] --> pr["Promotion PR<br/>models/investor/manifest.json"]
+    end
+    ci -->|deploy over SSH| api
+    rt -->|SSH| trainer[Trainer job]
+    trainer --> r2[("R2: data versions,<br/>batches, model bundles")]
+    trainer --> mlflow[MLflow + Postgres]
+    trainer --> push
+    pr -->|merge| ci
+    r2 -->|"champion bundle, sha256 checked"| ci
+```
+
+- **Request path:** the client calls `/predict`. The API checks the seven fields, scores the loan with the champion model, applies the rules and returns the decision with its reasons.
+- **Release path:** a merge to `main` runs the needed checks, builds the image with the verified champion bundle and deploys it, with an automatic rollback if the API or model is not ready.
+- **Model path:** the nightly retrain trains a challenger on the newest data version, scores it against the champion on the same holdout and, if it wins, opens a pull request that changes only the manifest. A teammate approves it; the merge deploys the new model.
+
+## Repository layout
+
+```text
+app/                 FastAPI service: schemas, prediction service, metrics, rules (app/rules/rule_set.json)
+credit_risk_ui.py    Streamlit interface
+ml/                  training pipeline: data, split, features, tuning, calibration, thresholds, export, MLflow
+pipeline/            retraining: data contract, data versions on R2, compare, promote, verify, bootstrap
+models/investor/     manifest.json of the @champion (model files are never committed)
+monitoring/          Prometheus, alert rules and tests, Alertmanager, Grafana, webhook receiver, external probe
+deploy/              docker-compose for the server, Caddyfile, remote-deploy.sh, MLflow and Postgres images
+.github/workflows/   ci-cd.yml, deploy.yml, retrain.yml
+eda/, reports/       notebooks and their results
+experiments/         one-off experiments with their write-ups
+tests/               unit and integration tests (unittest)
+docs/                API reference, user guide, OpenAPI specification, design documents
+data/                the workbook, git-ignored
+```
+
+## Prerequisites
+
+- **Python 3.12** for training and the trained model (`requirements-ml.txt` pins exact versions, because the model is pickled). The API alone also runs on newer versions.
+- **Git**, and optionally **GNU Make** (`choco install make` on Windows) and **Docker**.
+- For the trained model: the read-only `R2_*` values in `.env` (copy [`.env.example`](.env.example)). For training: the workbook in `data/`.
+
+## Quick start
+
+**1. Install.** From the repository root:
+
+```bash
+python -m venv .venv
+source .venv/Scripts/activate     # Git Bash; PowerShell: .venv\Scripts\Activate.ps1; Linux/macOS: source .venv/bin/activate
+python -m pip install -r requirements-dev.txt    # API + ML + lint + EDA; requirements.txt alone is enough for the mock API
+```
+
+**2. Run the API with the mock model** (no model files needed):
+
+```powershell
+$env:MOCK_MODEL = "true"          # bash: export MOCK_MODEL=true
+python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+```
+
+Open http://127.0.0.1:8000/docs, expand `POST /predict`, click **Try it out**, choose an example and **Execute**.
+
+**3. Run the interface** in a second terminal:
+
+```bash
+python -m pip install -r requirements-ui.txt
+python -m streamlit run credit_risk_ui.py --server.address 127.0.0.1 --server.port 8501
+```
+
+**4. Serve the trained champion** instead of the mock: fill the `R2_*` values in `.env`, load them into the shell, then
+
+```bash
+make pull-model                   # downloads the bundle named in models/investor/manifest.json and checks its sha256
+python -m uvicorn app.main:app --host 127.0.0.1 --port 8000     # MOCK_MODEL unset or false
+```
+
+**5. Train locally** (needs `data/loan_dataset_investor.xlsx`):
+
+```bash
+env -u MLFLOW_TRACKING_URI python -m ml.run      # without MLflow; set MLFLOW_TRACKING_* to log the run
+```
+
+**6. Run it in Docker:**
+
+```bash
+make docker-build && make docker-run              # mock model on 127.0.0.1:8000
+```
+
+**7. Check everything as CI does:**
+
+```bash
+make ci                           # ruff + unit tests + promtool/amtool checks (Docker)
+```
+
+## Configuration
+
+| Variable | Used by | Default | Meaning |
+|---|---|---|---|
+| `MOCK_MODEL` | API | `false` | `true` serves a fixed probability of 0.25 with threshold 0.5 |
+| `MODEL_DIR` | API | `models/investor` | folder with `manifest.json` and `investor_credit_risk.joblib` |
+| `RULE_SET_PATH` | API | `app/rules/rule_set.json` | another credit rule set file |
+| `MONITORING_BASELINE_PATH` | API | from the bundle, or `monitoring/mock_baseline.json` | training baseline for drift and approval-rate metrics |
+| `CREDIT_API_URL` | UI | `http://127.0.0.1:8000` | the API the interface calls |
+| `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET` | `make pull-model`, bootstrap, trainer | none | Cloudflare R2 access (read-only is enough to pull) |
+| `MLFLOW_TRACKING_URI`, `MLFLOW_TRACKING_USERNAME`, `MLFLOW_TRACKING_PASSWORD` | `ml.run`, trainer | none | MLflow server; leave the URI empty to skip tracking |
+| `RETRAIN_TRIALS` | trainer | `1` | search trials per model family in a retraining run |
+
+Server-only settings (host names, passwords, Zalo) are in [`deploy/.env.example`](deploy/.env.example).
 
 ## Makefile
 
@@ -142,7 +286,7 @@ CI builds the image with the bundle that "Verify the investor champion" checked.
 
 ## API documentation
 
-To try the API locally, start FastAPI from the repository root in PowerShell with the mock model.
+The full reference is [`docs/api.md`](docs/api.md); the OpenAPI specification is committed as [`docs/openapi.json`](docs/openapi.json) (`make openapi` regenerates it). To try the API locally, start FastAPI from the repository root in PowerShell with the mock model.
 
 ```powershell
 python -m pip install -r requirements.txt
