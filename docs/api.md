@@ -81,7 +81,7 @@ Swagger UI offers three ready examples: **Investor loan**, **Investor loan, inco
 | `reason_codes` | list of strings | Rules that fired, in rule order |
 | `rules_not_evaluated` | list of strings | Rules whose field was missing or unusable (only possible with the mock) |
 | `rule_set_version` | string | `RB-2.0` |
-| `threshold` | number 0–1 | The model's screening threshold (Maximum F2 rule for the trained model, `0.5` for the mock) |
+| `threshold` | number 0–1 | The decision threshold applied: for the trained model the value in `app/operating_threshold.json` (or the bundle's Maximum F2 threshold when that is `null`), `0.5` for the mock |
 | `rule_limits` | object | `max_auto_amount`, `max_auto_term_months`, `high_risk_ratings` as applied |
 | `explanation` | object or null | Only for `reject` from the trained model: the fields that raised the probability most, see below. `null` otherwise, or if it could not be computed |
 
