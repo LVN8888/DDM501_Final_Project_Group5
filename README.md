@@ -17,10 +17,13 @@ An end-to-end MLOps system for **credit risk assessment** (project topic 4, Fina
 | Document | For |
 |---|---|
 | This README | setup, CI/CD, training, serving, monitoring |
+| [`ARCHITECTURE.md`](ARCHITECTURE.md) | system architecture, data flows, service topology, ports, storage layout, and security boundaries |
+| [`CONTRIBUTOR.md`](CONTRIBUTOR.md) | team members, local setup, code standards, testing, PR workflow, and common tasks |
 | [`docs/api.md`](docs/api.md) and [`docs/openapi.json`](docs/openapi.json) | API reference: endpoints, fields, decisions, errors, metrics; OpenAPI 3.1 specification |
 | [`docs/user-guide.md`](docs/user-guide.md) | user guide for deployment and operation: releasing, rolling back, retraining, alerts, troubleshooting |
+| [`docs/responsible-ai.md`](docs/responsible-ai.md) | fairness analysis by country and rating, SHAP explainability, data privacy, and ethical limits |
 | [`deploy/README.md`](deploy/README.md) | the single-server deployment, secrets and server commands |
-| [`ml/README.md`](ml/README.md) | the twelve training steps and the retraining run |
+| [`ml/README.md`](ml/README.md) | the training steps, model selection, and the retraining run |
 | [`eda/Credit_Risk_Assessment.ipynb`](eda/Credit_Risk_Assessment.ipynb) | EDA and the model comparison, end to end |
 | [`docs/superpowers/specs/`](docs/superpowers/specs/) | design documents |
 
@@ -57,7 +60,8 @@ flowchart LR
 ## Repository layout
 
 ```text
-app/                 FastAPI service: schemas, prediction service, metrics, rules (app/rules/rule_set.json)
+app/                 FastAPI service: schemas, prediction service, metrics, SHAP explainer (explain.py,
+                     explain_reference.json), operating_threshold.json, rules (app/rules/rule_set.json)
 credit_risk_ui.py    Streamlit interface
 ml/                  training pipeline: data, split, features, tuning, calibration, thresholds, export, MLflow
 pipeline/            retraining: data contract, data versions on R2, compare, promote, verify, bootstrap
@@ -66,10 +70,12 @@ monitoring/          Prometheus, alert rules and tests, Alertmanager, Grafana, w
 deploy/              docker-compose for the server, Caddyfile, remote-deploy.sh, MLflow and Postgres images
 .github/workflows/   ci-cd.yml, deploy.yml, retrain.yml
 eda/, reports/       notebooks and their results
-experiments/         one-off experiments with their write-ups
-tests/               unit and integration tests (unittest)
-docs/                API reference, user guide, OpenAPI specification, design documents
+experiments/         one-off experiments (including responsible_ai.py) with their write-ups
+tests/               unit and integration tests (unittest + shell tests)
+docs/                API reference, user guide, OpenAPI spec, Responsible AI report, design documents
 data/                the workbook, git-ignored
+ARCHITECTURE.md      detailed system architecture and component topology
+CONTRIBUTOR.md       contributor guide, team, coding standards, and PR workflow
 ```
 
 ## Prerequisites
@@ -163,7 +169,7 @@ Each job runs only when the change needs it. The first job, "Find what changed",
 | Job | What it checks | Runs when these change |
 |---|---|---|
 | Lint | `ruff check` (rules in `ruff.toml`); the other jobs start only when it passes | always |
-| API and monitoring checks | unit tests, `promtool` and `amtool` checks | `app/`, `requirements.txt`, `tests/test_api.py`, `monitoring/` |
+| API and monitoring checks | unit tests, `promtool` and `amtool` checks | `app/`, `requirements.txt`, `tests/test_api.py`, `docs/openapi.json`, `monitoring/` |
 | Training pipeline tests | `tests/test_serving.py` (the API with a real investor bundle), `tests/test_rules.py`, `tests/test_tracking.py` and `tests/test_investor.py` on Python 3.12 with `requirements-ml.txt`, on synthetic data | the ML files (`ml/`, `requirements-ml.txt`, the ML tests) or the API files |
 | Verify the investor champion | pulls the bundle named in `models/investor/manifest.json` from R2, checks its sha256, re-scores it against the manifest and hands it to the image build; does nothing until that manifest exists | whenever the API image is built (it supplies the model) |
 | Build and smoke-test API image | builds the container with the verified champion, then calls `/health`, `/model/info` and `/predict` with the mock model and with the champion | the API or ML files, `models/investor/manifest.json`, `Dockerfile`, `.dockerignore` |
@@ -267,6 +273,8 @@ Country and rating are matched without regard to case against the `levels` store
 
 Without a reason code, a probability below the decision threshold is approved and the rest is rejected. For the trained model the threshold is the one the team set in [`app/operating_threshold.json`](app/operating_threshold.json) (0.0908, the Maximum F2 threshold of the evaluation in the report), not the bundle's own `threshold`, which a retrain re-selects each time; `null` there serves the bundle's. Changing it needs no retraining and deploys like any change to `app/`. The mock uses 0.5. So an application at 40% that fires a rule goes to a credit officer, while one at 20% that fires none can be rejected. The response also carries that `threshold` and the `rule_limits` applied, so a client can explain the decision. A rule whose field is missing or not usable (possible with the mock) does not fire and is listed in `rules_not_evaluated`.
 
+`/predict` also explains rejected applications from the trained model: `app/explain.py` computes exact SHAP (Shapley) values over the six business fields against a synthetic typical applicant built from training aggregates (from the bundle, falling back to `app/explain_reference.json`) and returns the top three factors that raised the probability most in `explanation`. Explanations never alter the decision or fail the request.
+
 `/metrics` counts the policy beside the model metrics:
 
 - `credit_policy_decisions_total{rule_set_version, decision}`: decisions returned by `/predict`.
@@ -342,7 +350,7 @@ prometheus --config.file=monitoring/prometheus.yml --web.listen-address=127.0.0.
 ```
 
 Check the `credit-api` job on the [Prometheus Targets page](http://127.0.0.1:9090/targets)
-and see the seven rules on the [Alerts page](http://127.0.0.1:9090/alerts).
+and see the eight rules on the [Alerts page](http://127.0.0.1:9090/alerts) (four system, three model/business, and `CreditRetrainStale`).
 Scrapes and rule evaluations run every 15 seconds. The 5xx rate and p95
 latency use five-minute windows and need traffic to `/predict` or other measured routes.
 
