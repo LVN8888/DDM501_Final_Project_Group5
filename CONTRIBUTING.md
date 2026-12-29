@@ -148,7 +148,7 @@ git diff --name-only origin/main...HEAD | bash .github/scripts/changed-areas.sh
 3. **Run local checks** (`make lint` and relevant unit tests) before pushing.
 4. **Open a Pull Request targeting `main`:**
    - CI runs **Lint** on every PR, then only the jobs relevant to the changed files (via [`.github/scripts/changed-areas.sh`](.github/scripts/changed-areas.sh)).
-   - Documentation-only changes (`README.md`, `ARCHITECTURE.md`, `CONTRIBUTOR.md`, `docs/`) run only Lint and do not trigger deployment.
+   - Documentation-only changes (`README.md`, `ARCHITECTURE.md`, `CONTRIBUTING.md`, `docs/`) run only Lint and do not trigger deployment.
    - Wait for all required checks to pass and obtain a **teammate's review/approval** before merging.
 5. **Model Promotion PRs:** Automated retraining opens PRs named `Promote investor model <version>` touching only [`models/investor/manifest.json`](models/investor/manifest.json). Verify the champion vs challenger comparison table in the PR description and confirm the `Investor model manifest` check passes before approving.
 
@@ -166,7 +166,7 @@ git diff --name-only origin/main...HEAD | bash .github/scripts/changed-areas.sh
 | Modify automated retraining | `pipeline/*.py`, `.github/workflows/retrain.yml` | `python -m unittest discover -s tests -p "test_pipeline_*.py"` |
 | Edit Prometheus alerts or Grafana | `monitoring/alert_rules.yml`, `monitoring/alert_rules.test.yml`, `monitoring/grafana/` | `make monitoring-check` |
 | Update Streamlit UI | `credit_risk_ui.py`, `Dockerfile.ui` | `python -m unittest tests/test_ui.py` |
-| Update documentation | `README.md`, `ARCHITECTURE.md`, `CONTRIBUTOR.md`, `docs/*.md` | `make lint` |
+| Update documentation | `README.md`, `ARCHITECTURE.md`, `CONTRIBUTING.md`, `docs/*.md` | `make lint` |
 
 ---
 

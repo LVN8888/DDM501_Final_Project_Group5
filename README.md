@@ -18,7 +18,7 @@ An end-to-end MLOps system for **credit risk assessment** (project topic 4, Fina
 |---|---|
 | This README | setup, CI/CD, training, serving, monitoring |
 | [`ARCHITECTURE.md`](ARCHITECTURE.md) | system architecture, data flows, service topology, ports, storage layout, and security boundaries |
-| [`CONTRIBUTOR.md`](CONTRIBUTOR.md) | team members, local setup, code standards, testing, PR workflow, and common tasks |
+| [`CONTRIBUTING.md`](CONTRIBUTING.md) | team members, local setup, code standards, testing, PR workflow, and common tasks |
 | [`docs/api.md`](docs/api.md) and [`docs/openapi.json`](docs/openapi.json) | API reference: endpoints, fields, decisions, errors, metrics; OpenAPI 3.1 specification |
 | [`docs/user-guide.md`](docs/user-guide.md) | user guide for deployment and operation: releasing, rolling back, retraining, alerts, troubleshooting |
 | [`docs/responsible-ai.md`](docs/responsible-ai.md) | fairness analysis by country and rating, SHAP explainability, data privacy, and ethical limits |
@@ -75,7 +75,7 @@ tests/               unit and integration tests (unittest + shell tests)
 docs/                API reference, user guide, OpenAPI spec, Responsible AI report, design documents
 data/                the workbook, git-ignored
 ARCHITECTURE.md      detailed system architecture and component topology
-CONTRIBUTOR.md       contributor guide, team, coding standards, and PR workflow
+CONTRIBUTING.md      contributor guide, team, coding standards, and PR workflow
 ```
 
 ## Prerequisites
