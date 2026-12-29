@@ -2,7 +2,7 @@
 
 This document describes the architecture of the **Credit Risk MLOps** platform (DDM501 Final Project, Group 5). It covers the serving path, training and automated retraining pipelines, monitoring stack, single-server deployment topology, storage layout, and security/privacy boundaries.
 
-For quick-start commands see [README.md](README.md). For contributor workflows see [CONTRIBUTOR.md](CONTRIBUTOR.md). For operational runbooks see [docs/user-guide.md](docs/user-guide.md) and [deploy/README.md](deploy/README.md).
+For quick-start commands see [README.md](README.md). For contributor workflows see [CONTRIBUTING.md](CONTRIBUTING.md). For operational runbooks see [docs/user-guide.md](docs/user-guide.md) and [deploy/README.md](deploy/README.md).
 
 ---
 
