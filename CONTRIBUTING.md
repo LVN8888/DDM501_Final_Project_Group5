@@ -15,7 +15,7 @@ The table below summarizes each member's primary areas of ownership based on rep
 | **Trịnh Hữu Tuấn** | MLOps, Retraining, Serving Policy & Explainability | `pipeline/`, `deploy/`, `.github/`, `app/` (rules, investor serving, SHAP, threshold), `docs/responsible-ai.md`, `docs/superpowers/`, `tests/` |
 | **Nguyễn Lê Tấn Nghiệp** | ML Pipeline, Modeling & Core Monitoring | `ml/`, `eda/Credit_Risk_Assessment.ipynb`, `monitoring/` (Prometheus, alerts, Grafana dashboard, Alertmanager), initial CI/CD |
 | **Lê Văn Nguyên** | Backend API, Streamlit UI & Alert Notifications | `app/` (initial API & Swagger), `credit_risk_ui.py`, `Dockerfile.ui`, `monitoring/webhook.py` (Zalo Bot), `experiments/random_forest_tuning.*` |
-| **Nguyễn Mạnh Cường** | Requirements, HLD & Rule-Based Policy Docs | Project requirements, high-level design (HLD) & continuous-training diagrams, rule-based policy documentation *(on documentation branches)* |
+| **Nguyễn Mạnh Cường** | Requirements, HLD & Rule-Based Policy Docs | Project requirements, high-level design (HLD) & continuous-training diagrams, rule-based policy documentation (`docs/design/`) |
 
 ### Detailed Contributions
 
@@ -37,7 +37,7 @@ The table below summarizes each member's primary areas of ownership based on rep
 - **Experiments (`experiments/`):** Ran the Random Forest configuration comparison (`experiments/random_forest_tuning.py`, `experiments/random_forest_tuning.md`).
 
 #### Nguyễn Mạnh Cường
-- **Requirements & design documentation:** Produced the project requirements, high-level design (HLD) documents (including the continuous-training flow diagram), and rule-based policy documentation aligned with `RB-1.1` and updated for the investor-loan problem *(committed on separate documentation branches in git history)*.
+- **Requirements & design documentation:** Produced the project requirements, high-level design (HLD) documents (including the continuous-training flow diagram), and rule-based policy documentation aligned with `RB-1.1` and updated for the investor-loan problem ([`docs/design/`](docs/design/README.md)).
 
 ---
 
