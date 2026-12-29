@@ -1,0 +1,313 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HLD Credit Risk MLOps</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE: kỹ thuật, chính xác, như bản vẽ thiết kế nộp cho hội đồng.
+   IDEA: một tờ datasheet kiến trúc: dải tiêu đề cobalt, các ô số đo, bản vẽ chính.
+   PICTURE: sơ đồ SVG vẽ tay của hệ thống thật, điểm chưa hoàn thiện tô màu cam.
+   COLOUR and TYPE: cobalt #1240e0, trắng, đen, vùng #eef2ff; đêm #0a0d18. Space Grotesk 600 + Inter.
+   LAYOUT: dải tiêu đề hẹp, hàng ô số đo, hình 1 toàn rộng, hình 2, rồi các bảng. */
+:root{color-scheme:light dark;
+--bg:light-dark(#ffffff,#0a0d18);--ink:light-dark(#0b0d14,#e8ebf5);--mute:light-dark(#4a5068,#9aa3bf);
+--zone:light-dark(#eef2ff,#141a30);--card:light-dark(#ffffff,#0f1426);--line:light-dark(#c9d2f0,#2a3352);
+--cob:#1240e0;--cobt:light-dark(#1240e0,#7d9bff);--warn:light-dark(#c2410c,#fb923c)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2,.k b{font-family:"Space Grotesk",Inter,sans-serif;font-weight:600}
+.strip{background:var(--cob);color:#fff;padding:22px max(5vw,16px) 20px}
+.strip h1{margin:0;font-size:clamp(28px,4vw,44px);line-height:1.05;text-wrap:balance}
+.strip p{margin:8px 0 0;opacity:.88;max-width:70ch}
+.wrap{max-width:1240px;margin:0 auto;padding:0 max(3vw,16px)}
+.band{padding:clamp(24px,3.5vw,48px) 0}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:1px;background:var(--line);border:1px solid var(--line);margin-top:24px}
+.k{background:var(--zone);padding:14px 16px}
+.k b{display:block;font-size:clamp(24px,3vw,32px);line-height:1.1;white-space:nowrap}
+.k span{font-size:13px;color:var(--mute)}
+h2{font-size:clamp(22px,2.6vw,30px);line-height:1.1;margin:0 0 6px;text-wrap:balance}
+.lead{color:var(--mute);margin:0 0 18px;max-width:75ch}
+figure{margin:0;background:var(--zone);border:1px solid var(--line);padding:clamp(8px,1.5vw,18px)}
+figure svg{display:block;width:100%;height:auto;color:var(--ink)}
+.scrollfig{overflow-x:auto}.scrollfig svg{min-width:860px}
+figcaption{font-size:14px;color:var(--mute);padding:12px 4px 2px;max-width:90ch}
+.legend{display:flex;flex-wrap:wrap;gap:8px 22px;font-size:13px;color:var(--mute);margin:10px 4px 0}
+.legend i{display:inline-block;width:28px;height:0;border-top:2px solid var(--ink);vertical-align:middle;margin-right:6px}
+.legend i.d{border-top-style:dashed}.legend i.w{border-color:var(--warn)}
+svg .z{fill:var(--card);stroke:var(--line)}
+svg .b{fill:var(--card);stroke:currentColor;stroke-width:1.2}
+svg .bw{fill:var(--card);stroke:var(--warn);stroke-width:1.6;stroke-dasharray:5 3}
+svg .bc{fill:var(--zone);stroke:var(--cobt);stroke-width:1.6}
+svg text{fill:currentColor;font:12px Inter,sans-serif}
+svg .h{font:600 13px "Space Grotesk",Inter,sans-serif}
+svg .zl{font:600 12.5px "Space Grotesk",Inter,sans-serif;fill:var(--cobt)}
+svg .s{font-size:11px;fill:var(--mute)}
+svg .w{fill:var(--warn)}
+svg .m{font:11.5px ui-monospace,Menlo,monospace}
+svg .ln{stroke:currentColor;stroke-width:1.4;fill:none}
+svg .dl{stroke:currentColor;stroke-width:1.3;fill:none;stroke-dasharray:5 4}
+svg .wl{stroke:var(--warn);stroke-width:1.6;fill:none}
+.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,520px),1fr));gap:28px}
+table{width:100%;border-collapse:collapse;font-size:14.5px}
+th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-weight:600;background:var(--zone)}
+td.n{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+code{font:13px ui-monospace,Menlo,monospace;overflow-wrap:anywhere}
+.tag{display:inline-block;font-size:12px;padding:1px 7px;border:1px solid var(--warn);color:var(--warn);white-space:nowrap}
+.tag.ok{border-color:var(--cobt);color:var(--cobt)}
+footer{border-top:1px solid var(--line);color:var(--mute);font-size:13px;padding:18px 0 32px}
+pre,.scroll{overflow-x:auto}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--mute)}.stack td:empty{display:none}}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+<header class="strip">
+  <h1>Kiến trúc tổng quan (HLD): hệ thống chấm điểm rủi ro tín dụng</h1>
+  <p>Dữ liệu khoản vay của một nền tảng cho vay ngang hàng (P2P), dự đoán vỡ nợ trong 12 tháng. Bộ rule RB-2.0 biến xác suất thành quyết định duyệt, từ chối hoặc chuyển người xem; model lưu theo phiên bản trên Cloudflare R2, tự train lại khi có dữ liệu mới, giám sát kiểu pull, con người duyệt pull request trước khi phát hành. Tài liệu thiết kế mức cao, đi kèm phần B; độc lập với bản cài đặt.</p>
+</header>
+
+<main class="wrap">
+<section class="band">
+  <h2>Một máy chủ, Docker Compose, HTTPS qua Caddy</h2>
+  <p class="lead">Đường đi chính: đọc dữ liệu khoản vay, kiểm tra hợp đồng dữ liệu, chia theo thời gian, train, chọn ngưỡng theo chi phí, ghi bundle theo phiên bản lên R2, API nạp model theo manifest để chấm điểm, Prometheus thu metrics. Mỗi sáng, một job theo lịch kiểm tra dữ liệu mới và train lại. Các con số dưới đây là yêu cầu ở phần A và kết quả của model đang chạy.</p>
+  <div class="kpis">
+    <div class="k"><b>&lt; 500 ms</b><span>p95 /predict (NFR-1)</span></div>
+    <div class="k"><b>0,206</b><span>AP của model đang chạy (điểm hằng số: 0,08)</span></div>
+    <div class="k"><b>−10%</b><span>chi phí 5·FN + FP so với duyệt hết (16.306 so với 18.085)</span></div>
+    <div class="k"><b>2 phút</b><span>tối đa để cảnh báo khi API sập (NFR-2)</span></div>
+    <div class="k"><b>≥ 1%</b><span>chi phí phải giảm để model mới thay model cũ (D8)</span></div>
+  </div>
+</section>
+
+<section class="band" style="padding-top:0">
+  <figure>
+    <div class="scrollfig">
+    <svg viewBox="0 0 1200 950" role="img" aria-label="Sơ đồ kiến trúc tổng thể. Trên cùng là luồng huấn luyện lại tự động: lịch GitHub Actions 5 giờ sáng quét R2, kích hoạt VPS train challenger, so sánh với champion, ghi MLflow, thắng thì mở pull request sửa manifest. Pull request chạy CI/CD gồm lint, test, gate model, docker và deploy sau khi người duyệt merge. Nguồn dữ liệu đi vào trainer gồm kiểm tra dữ liệu, chia theo thời gian, feature, so sánh model, hiệu chỉnh và chọn ngưỡng; trainer ghi bundle lên R2 và log MLflow; FastAPI nạp model theo manifest khi deploy, áp bộ rule RB-2.0 và phục vụ kênh nhận đơn, nhân viên tín dụng; Prometheus thu metrics từ API, đẩy sang Grafana và Alertmanager.">
+      <defs>
+        <marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="currentColor"/></marker>
+        <marker id="aw" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#ea580c"/></marker>
+      </defs>
+
+      <!-- Huấn luyện lại tự động -->
+      <rect class="z" x="20" y="14" width="1160" height="118" rx="4"/>
+      <text class="zl" x="36" y="36">Huấn luyện lại tự động · GitHub Actions theo lịch + VPS (phần B mục 3.4) · tự động tới bước mở pull request, không tự deploy</text>
+      <rect class="b" x="36" y="52" width="170" height="56" rx="3"/><text class="h" x="50" y="75">Lịch 5:00 hằng ngày</text><text class="s" x="50" y="94">GitHub Actions schedule</text>
+      <rect class="b" x="226" y="52" width="170" height="56" rx="3"/><text class="h" x="240" y="75">Quét R2</text><text class="s" x="240" y="94">không có batch mới: dừng</text>
+      <rect class="b" x="416" y="52" width="170" height="56" rx="3"/><text class="h" x="430" y="75">Kích hoạt VPS</text><text class="s" x="430" y="94">SSH, chạy job trainer</text>
+      <rect class="bc" x="606" y="52" width="170" height="56" rx="3"/><text class="h" x="620" y="75">Validate + train</text><text class="s" x="620" y="94">data contract → challenger</text>
+      <rect class="bc" x="796" y="52" width="180" height="56" rx="3"/><text class="h" x="810" y="75">Challenger vs champion</text><text class="s" x="810" y="94">cùng test cố định → MLflow</text>
+      <rect class="b" x="996" y="52" width="170" height="56" rx="3"/><text class="h" x="1010" y="75">Mở pull request</text><text class="s" x="1010" y="94">model lên R2, sửa manifest</text>
+      <path class="ln" d="M206 80 H224" marker-end="url(#ar)"/><path class="ln" d="M396 80 H414" marker-end="url(#ar)"/>
+      <path class="ln" d="M586 80 H604" marker-end="url(#ar)"/><path class="ln" d="M776 80 H794" marker-end="url(#ar)"/>
+      <path class="ln" d="M976 80 H994" marker-end="url(#ar)"/><text class="s" x="985" y="124" text-anchor="middle">thắng</text>
+      <text class="s" x="810" y="124">thua: chỉ lưu trên MLflow</text>
+      <path class="dl" d="M1081 108 V212" marker-end="url(#ar)"/>
+      <text class="s" x="1088" y="150">PR chạy CI,</text><text class="s" x="1088" y="164">người duyệt merge</text>
+
+      <g transform="translate(0,160)">
+      <!-- CI/CD -->
+      <rect class="z" x="220" y="14" width="960" height="108" rx="4"/>
+      <text class="zl" x="236" y="36">CI/CD · GitHub Actions, mỗi push hoặc PR; deploy sau khi PR được merge vào main</text>
+      <g>
+        <rect class="b" x="236" y="54" width="172" height="52" rx="3"/><text class="h" x="250" y="76">1 · lint</text><text class="s" x="250" y="94">Ruff</text>
+        <rect class="b" x="428" y="54" width="172" height="52" rx="3"/><text class="h" x="442" y="76">2 · test</text><text class="s" x="442" y="94">API, rule, ML, pipeline</text>
+        <rect class="bc" x="620" y="54" width="172" height="52" rx="3"/><text class="h" x="634" y="76">3 · kiểm tra champion</text><text class="s" x="634" y="94">sha256 + chấm lại holdout</text>
+        <rect class="b" x="812" y="54" width="172" height="52" rx="3"/><text class="h" x="826" y="76">4 · docker</text><text class="s" x="826" y="94">API, UI, trainer + smoke</text>
+        <rect class="b" x="1004" y="54" width="172" height="52" rx="3"/><text class="h" x="1018" y="76">5 · publish + deploy</text><text class="s" x="1018" y="94">GHCR, SSH, /health</text>
+        <path class="ln" d="M408 80 H426" marker-end="url(#ar)"/><path class="ln" d="M600 80 H618" marker-end="url(#ar)"/>
+        <path class="ln" d="M792 80 H810" marker-end="url(#ar)"/><path class="ln" d="M984 80 H1002" marker-end="url(#ar)"/>
+      </g>
+      <path class="dl" d="M898 106 V186" marker-end="url(#ar)"/>
+      <text class="s" x="906" y="150">image API kèm</text>
+      <text class="s" x="906" y="164">champion đã kiểm</text>
+
+      <!-- Nguồn dữ liệu -->
+      <rect class="z" x="20" y="150" width="170" height="330" rx="4"/>
+      <text class="zl" x="32" y="172">Nguồn dữ liệu</text>
+      <rect class="b" x="32" y="188" width="146" height="54" rx="3"/><text class="h" x="44" y="210">Workbook khoản vay</text><text class="s" x="44" y="228">git-ignore, chỉ nhóm giữ</text>
+      <rect class="b" x="32" y="256" width="146" height="54" rx="3"/><text class="h" x="44" y="278">Dữ liệu v1 trên R2</text><text class="s" x="44" y="296">khoản trước 06/2025</text>
+      <rect class="b" x="32" y="324" width="146" height="54" rx="3"/><text class="h" x="44" y="346">Synthetic</text><text class="s" x="44" y="364">cùng schema, cho CI</text>
+      <rect class="b" x="32" y="392" width="146" height="54" rx="3"/><text class="h" x="44" y="414">Batch mới trên R2</text><text class="s" x="44" y="432">mỗi tháng một batch</text>
+      <path class="ln" d="M178 215 H234" marker-end="url(#ar)"/>
+      <path class="ln" d="M178 283 H206 V215" /><path class="ln" d="M178 351 H206 V283"/><path class="ln" d="M178 419 H206 V351"/>
+      <text class="s" x="32" y="468">từ 10/2023, ~8% vỡ nợ</text>
+
+      <!-- Trainer -->
+      <rect class="z" x="220" y="150" width="270" height="410" rx="4"/>
+      <text class="zl" x="236" y="172">Trainer · job một lần, local hoặc VPS</text>
+      <rect class="b" x="236" y="188" width="238" height="48" rx="3"/><text class="h" x="250" y="208">Đọc + chia theo thời gian</text><text class="s" x="250" y="225">7 trường, 20% mới nhất làm holdout</text>
+      <rect class="bc" x="236" y="260" width="238" height="48" rx="3"/><text class="h" x="250" y="280">Data contract</text><text class="s" x="250" y="297">batch sai: vào rejected/, không train</text>
+      <rect class="b" x="236" y="332" width="238" height="48" rx="3"/><text class="h" x="250" y="352">Features</text><text class="s" x="250" y="369">log, tỷ lệ trên thu nhập, KNN điền thiếu</text>
+      <rect class="b" x="236" y="404" width="238" height="48" rx="3"/><text class="h" x="250" y="424">So sánh model, 5 fold thời gian</text><text class="s" x="250" y="441">chọn Logistic Regression (AP)</text>
+      <rect class="b" x="236" y="476" width="238" height="48" rx="3"/><text class="h" x="250" y="496">Hiệu chỉnh + ngưỡng</text><text class="s" x="250" y="513">cost_threshold: 5·FN + FP nhỏ nhất</text>
+      <path class="ln" d="M355 236 V258" marker-end="url(#ar)"/><path class="ln" d="M355 308 V330" marker-end="url(#ar)"/>
+      <path class="ln" d="M355 380 V402" marker-end="url(#ar)"/><path class="ln" d="M355 452 V474" marker-end="url(#ar)"/>
+
+      <!-- Lưu trữ -->
+      <rect class="z" x="530" y="150" width="170" height="410" rx="4"/>
+      <text class="zl" x="544" y="172">Lưu trữ model</text>
+      <rect class="b" x="544" y="188" width="142" height="100" rx="3"/>
+      <text class="h" x="556" y="210">Cloudflare R2</text><text class="m" x="556" y="230">models/&lt;version&gt;/</text>
+      <text class="s" x="556" y="248">model, pipeline,</text><text class="s" x="556" y="263">threshold, metric</text><text class="s" x="556" y="278">+ batch dữ liệu mới</text>
+      <rect class="bc" x="544" y="306" width="142" height="62" rx="3"/>
+      <text class="h" x="556" y="328">Model manifest</text><text class="s" x="556" y="346">JSON trong repo, trỏ</text><text class="s" x="556" y="360">tới bản đang chạy</text>
+      <text class="s" x="544" y="384">chỉ đổi qua pull request;</text><text class="s" x="544" y="398">rollback = revert PR</text>
+      <rect class="b" x="544" y="430" width="142" height="62" rx="3"/>
+      <text class="h" x="556" y="454">MLflow + Postgres</text><text class="s" x="556" y="474">run, @champion</text>
+      <path class="ln" d="M474 494 H510 V238 H542" marker-end="url(#ar)"/>
+      <text class="s" x="300" y="582" text-anchor="start">tự động: chỉ lên R2 khi thắng</text>
+      <path class="ln" d="M474 508 H520 V461 H542" marker-end="url(#ar)"/>
+      <text class="s" x="544" y="420">log params, metric</text>
+
+      <!-- Phục vụ -->
+      <rect class="z" x="790" y="200" width="210" height="360" rx="4"/>
+      <text class="zl" x="806" y="222">Phục vụ</text>
+      <rect class="bc" x="806" y="236" width="178" height="276" rx="3"/>
+      <text class="h" x="820" y="258">FastAPI :8000</text><text class="s" x="820" y="275">sau Caddy, HTTPS</text>
+      <text class="m" x="820" y="302">POST /predict</text><text class="m" x="820" y="322">GET  /health</text>
+      <text class="m" x="820" y="342">GET  /model/info</text><text class="m" x="820" y="362">GET  /metrics</text>
+      <text class="s" x="820" y="388">model → xác suất</text><text class="s" x="820" y="404">RB-2.0 → approve,</text><text class="s" x="820" y="420">reject, refer + mã lý do</text>
+      <line x1="820" y1="440" x2="970" y2="440" stroke="var(--line)"/>
+      <text class="s" x="820" y="462">drift: z-score theo feature,</text><text class="s" x="820" y="477">cửa sổ trượt so với lúc train</text>
+      <text class="s" x="820" y="498">mục tiêu p95 &lt; 500 ms</text>
+      <path class="ln" d="M686 250 H804" marker-end="url(#ar)"/>
+      <text class="s" x="745" y="240" text-anchor="middle">nạp khi deploy,</text>
+      <text class="s" x="745" y="266" text-anchor="middle">theo manifest</text>
+
+      <!-- Người dùng -->
+      <rect class="z" x="1040" y="200" width="140" height="300" rx="4"/>
+      <text class="zl" x="1052" y="222">Người dùng</text>
+      <rect class="b" x="1052" y="240" width="116" height="62" rx="3"/><text class="h" x="1062" y="264">Kênh nhận đơn</text><text class="s" x="1062" y="284">nhận quyết định</text>
+      <rect class="b" x="1052" y="326" width="116" height="62" rx="3"/><text class="h" x="1062" y="350">NV tín dụng</text><text class="s" x="1062" y="370">Streamlit, đơn refer</text>
+      <rect class="b" x="1052" y="412" width="116" height="62" rx="3"/><text class="h" x="1062" y="436">Vận hành</text><text class="s" x="1062" y="456">duyệt PR, rollback</text>
+      <path class="ln" d="M1050 271 H986" marker-start="url(#ar)" marker-end="url(#ar)"/><text class="s" x="1018" y="264" text-anchor="middle">JSON</text>
+      <path class="ln" d="M1050 357 H986" marker-start="url(#ar)" marker-end="url(#ar)"/><text class="s" x="1018" y="350" text-anchor="middle">JSON</text>
+      <path class="dl" d="M1050 443 H986" marker-end="url(#ar)"/><text class="s" x="1018" y="436" text-anchor="middle">health</text>
+
+      <!-- Luật cảnh báo -->
+      <rect class="z" x="20" y="600" width="480" height="172" rx="4"/>
+      <text class="zl" x="36" y="622">Luật cảnh báo · 8 luật, gửi qua Zalo</text>
+      <text class="h" x="36" y="650">Hệ thống</text><text x="140" y="650">API sập 1 phút · 5xx &gt; 5% · p95 &gt; 500 ms</text>
+      <text x="140" y="668">model chưa nạp · 2 ngày không train lại</text>
+      <text class="h" x="36" y="696">Model</text><text x="140" y="696">drift |z| &gt; 1 trong 5 phút</text>
+      <text x="140" y="714">trung vị PD &gt; 0,6 trong 10 phút</text>
+      <text class="h" x="36" y="742">Kinh doanh</text><text x="140" y="742">tỷ lệ duyệt ngoài dải ±15 điểm</text>
+      <text class="s" x="140" y="760">so với mức lúc train (D9)</text>
+
+      <!-- Giám sát -->
+      <rect class="z" x="530" y="600" width="650" height="172" rx="4"/>
+      <path class="ln" d="M500 676 H558" marker-end="url(#ar)"/><text class="s" x="529" y="668" text-anchor="middle">nạp</text>
+      <text class="zl" x="546" y="622">Giám sát · scrape và đánh giá luật mỗi 15 s</text>
+      <rect class="b" x="560" y="642" width="170" height="68" rx="3"/><text class="h" x="574" y="666">Prometheus :9090</text><text class="s" x="574" y="686">+ Pushgateway (train lại)</text>
+      <rect class="b" x="790" y="642" width="170" height="68" rx="3"/><text class="h" x="804" y="666">Grafana :3000</text><text class="s" x="804" y="686">dashboard từ file</text>
+      <rect class="b" x="1000" y="642" width="170" height="68" rx="3"/><text class="h" x="1014" y="666">Alertmanager :9093</text><text class="s" x="1014" y="686">webhook → Zalo</text>
+      <path class="ln" d="M788 676 H732" marker-end="url(#ar)"/><text class="s" x="760" y="668" text-anchor="middle">truy vấn</text>
+      <path class="ln" d="M700 710 V740 H985 V700 H998" marker-end="url(#ar)"/><text class="s" x="872" y="756" text-anchor="middle">cảnh báo kích hoạt</text>
+      <path class="ln" d="M645 640 V580 H895 V514" marker-end="url(#ar)"/>
+      <text class="s" x="770" y="574" text-anchor="middle">GET /metrics mỗi 15 s (pull)</text>
+      </g>
+    </svg>
+    </div>
+    <figcaption>Hình 1. Kiến trúc tổng thể. Pipeline tiền xử lý được lưu cùng model trong bundle, nên API dùng đúng phép biến đổi lúc train. API nạp model theo manifest khi deploy và không có endpoint đổi model lúc đang chạy; muốn đổi model phải qua pull request. Dải trên cùng là luồng huấn luyện lại tự động, chỉ tự động tới bước mở pull request. Khung viền xanh là các điểm kiểm soát chất lượng.</figcaption>
+    <div class="legend"><span><i></i>dữ liệu, request</span><span><i class="d"></i>quan hệ build, quản trị</span></div>
+  </figure>
+</section>
+
+<section class="band" style="padding-top:0">
+  <h2>Phát hành model: có gate và người duyệt</h2>
+  <p class="lead">Chấm điểm tín dụng là AI rủi ro cao (EU AI Act, Phụ lục III 5(b) và Điều 14), nên con người phải quyết định phát hành. Máy train, so sánh, kiểm gate và mở pull request; người duyệt merge.</p>
+  <figure>
+    <div class="scrollfig">
+    <svg viewBox="0 136 1200 204" role="img" aria-label="Luồng phát hành: model qua gate được đưa lên R2; pull request sửa manifest kèm bảng so sánh; CI chạy lại gate, trượt thì không build không deploy; người duyệt merge; CI/CD deploy và kiểm tra health; khi lỗi thì revert pull request để quay về phiên bản trước.">
+      <defs>
+        <marker id="ar2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="currentColor"/></marker>
+      </defs>
+      <rect class="z" x="10" y="146" width="1180" height="184" rx="4"/>
+      <text class="zl" x="26" y="176">Phát hành</text><text class="s" x="26" y="194">phần B mục 3.3</text>
+      <rect class="b" x="200" y="182" width="172" height="56" rx="3"/><text class="h" x="214" y="206">Model lên R2</text><text class="s" x="214" y="224">đã qua gate khi train</text>
+      <rect class="b" x="402" y="182" width="172" height="56" rx="3"/><text class="h" x="416" y="206">PR sửa manifest</text><text class="s" x="416" y="224">bảng so sánh, link MLflow</text>
+      <rect class="bc" x="604" y="182" width="172" height="56" rx="3"/><text class="h" x="618" y="206">CI chạy lại gate</text><text class="s" x="618" y="224">checksum, test cố định</text>
+      <rect class="bc" x="806" y="182" width="172" height="56" rx="3"/><text class="h" x="820" y="206">Người duyệt merge</text><text class="s" x="820" y="224">xem metric, fairness</text>
+      <rect class="b" x="1008" y="182" width="172" height="56" rx="3"/><text class="h" x="1022" y="206">Deploy + kiểm tra</text><text class="s" x="1022" y="224">compose up, /health</text>
+      <path class="ln" d="M372 210 H400" marker-end="url(#ar2)"/><path class="ln" d="M574 210 H602" marker-end="url(#ar2)"/>
+      <path class="ln" d="M776 210 H804" marker-end="url(#ar2)"/><text class="s" x="790" y="202" text-anchor="middle">qua</text>
+      <path class="ln" d="M978 210 H1006" marker-end="url(#ar2)"/>
+      <path class="ln" d="M690 238 V258" marker-end="url(#ar2)"/><text class="s" x="698" y="252">trượt</text>
+      <rect class="b" x="604" y="260" width="250" height="32" rx="3"/><text x="618" y="281">CI đỏ: không build, không deploy</text>
+      <path class="dl" d="M1094 238 V314 H488 V242" marker-end="url(#ar2)"/>
+      <text class="s" x="1084" y="306" text-anchor="end">sự cố: revert PR, manifest trỏ lại phiên bản trước</text>
+    </svg>
+    </div>
+    <figcaption>Hình 2. Luồng phát hành: model chỉ lên production qua pull request đã được duyệt; CI chạy lại gate trước khi build; R2 giữ mọi phiên bản nên rollback chỉ là revert pull request.</figcaption>
+  </figure>
+</section>
+
+<section class="band" style="padding-top:0">
+  <div class="grid2">
+    <div>
+      <h2>Các container</h2>
+      <p class="lead">Một file Docker Compose trên máy chủ. Chỉ Caddy mở cổng ra ngoài; các service khác nghe trên 127.0.0.1.</p>
+      <table class="stack">
+        <thead><tr><th>Service</th><th>Vai trò</th><th>Vòng đời</th><th>Cổng</th></tr></thead>
+        <tbody>
+          <tr><td><code>api</code></td><td>Chấm điểm, áp RB-2.0, xuất metrics và drift</td><td>Liên tục</td><td class="n">8000</td></tr>
+          <tr><td><code>ui</code></td><td>Giao diện Streamlit</td><td>Liên tục</td><td class="n">8501</td></tr>
+          <tr><td><code>caddy</code></td><td>HTTPS cho API, UI, Grafana, MLflow</td><td>Liên tục</td><td class="n">80, 443</td></tr>
+          <tr><td><code>trainer</code></td><td>Kiểm tra batch, train, so sánh, ghi bundle lên R2, log MLflow</td><td>Job, 1 CPU, 4 GB</td><td class="n">–</td></tr>
+          <tr><td><code>mlflow</code> + <code>postgres</code></td><td>Theo dõi thí nghiệm, registry</td><td>Liên tục</td><td class="n">5000</td></tr>
+          <tr><td><code>prometheus</code> + <code>pushgateway</code></td><td>Thu metrics, chạy luật cảnh báo</td><td>Liên tục</td><td class="n">9090</td></tr>
+          <tr><td><code>alertmanager</code> + bộ nhận</td><td>Gom cảnh báo, gửi Zalo</td><td>Liên tục</td><td class="n">9093</td></tr>
+          <tr><td><code>grafana</code></td><td>Dashboard</td><td>Liên tục</td><td class="n">3000</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div>
+      <h2>Quyết định kiến trúc chính</h2>
+      <p class="lead">Mỗi lựa chọn đổi lấy sự đơn giản; điểm mở rộng ghi ở cột phải.</p>
+      <table class="stack">
+        <thead><tr><th>Chọn</th><th>Lý do</th><th>Khi mở rộng</th></tr></thead>
+        <tbody>
+          <tr><td>Bundle file thay vì feature store</td><td>7 trường của đơn vay, feature tính được ngay trong request</td><td>Dữ liệu lớn hơn: đóng gói feature lịch sử vào bundle</td></tr>
+          <tr><td>Không data lake, không warehouse</td><td>Parquet theo phiên bản trên R2 là đủ</td><td>DuckDB hoặc Polars trên parquet</td></tr>
+          <tr><td>Model và bộ rule tách nhau</td><td>Đổi chính sách không cần train lại</td><td>Giữ nguyên</td></tr>
+          <tr><td>Prometheus kéo metrics</td><td>API không cần biết hệ thống giám sát</td><td>Tính drift ở Prometheus khi có nhiều replica</td></tr>
+          <tr><td>GitHub Actions theo lịch thay vì Airflow</td><td>Ít thành phần, cả nhóm nắm được</td><td>Airflow khi nhiều nguồn dữ liệu, nhiều bước</td></tr>
+          <tr><td>Phát hành qua pull request sửa manifest</td><td>Có người duyệt, có lịch sử audit, rollback bằng revert</td><td>Giữ nguyên</td></tr>
+          <tr><td>Một worker uvicorn</td><td>Đủ cho mục tiêu 500 ms</td><td>Thêm replica sau load balancer</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+<section class="band" style="padding-top:0">
+  <h2>Rủi ro thiết kế và cách giảm</h2>
+  <p class="lead">Trích từ phần B mục 7.</p>
+  <table class="stack">
+    <thead><tr><th>Rủi ro</th><th>Hệ quả</th><th>Cách giảm</th></tr></thead>
+    <tbody>
+      <tr><td>Model kém vẫn được phục vụ</td><td>Chấm sai khách thật</td><td>CI kiểm sha256 và chấm lại trước khi build; manifest chỉ đổi qua pull request đã duyệt</td></tr>
+      <tr><td>Dữ liệu khoản vay lọt ra ngoài</td><td>Lộ thông tin khách hàng</td><td><code>data/</code> bị git-ignore; dự đoán từng dòng không lên MLflow</td></tr>
+      <tr><td>Khóa R2 để mặc định hoặc quyền quá rộng</td><td>Người ngoài thay được model hoặc dữ liệu</td><td>Khóa đặt qua biến môi trường; CI chỉ đọc, chỉ máy train được ghi</td></tr>
+      <tr><td>Kết quả đến trễ 12 tháng</td><td>Model suy giảm mà chưa thấy</td><td>Giám sát tỷ lệ duyệt, trung vị xác suất, drift input</td></tr>
+      <tr><td>Token giữa GitHub và VPS bị lộ</td><td>Người ngoài kích hoạt train hoặc mở PR</td><td>Quyền tối thiểu, lưu trong GitHub secrets và <code>.env</code> của VPS</td></tr>
+      <tr><td>Cảnh báo không tới được người</td><td>Sự cố không ai biết</td><td>Bộ nhận gửi qua Zalo; cảnh báo khi hai ngày không train lại thành công</td></tr>
+      <tr><td>Nhóm mỏng (Đan Mạch, Tây Ban Nha, hạng HR)</td><td>Xác suất kém tin cậy</td><td>Hạng F, G, HR bị rule chuyển người xem; theo dõi tỷ lệ duyệt theo quốc gia</td></tr>
+      <tr><td>Drift tính trong từng replica</td><td>Sai khi chạy nhiều replica</td><td>Một replica; khi mở rộng chuyển phép tính sang Prometheus</td></tr>
+      <tr><td>Batch mới sai cấu trúc hoặc trùng</td><td>Model mới học sai</td><td>Data contract; batch lỗi vào <code>rejected/</code></td></tr>
+    </tbody>
+  </table>
+</section>
+
+<footer class="wrap">
+  Nguồn: phần B (<code>B_architecture_vi.md</code>); yêu cầu và số baseline ở phần A và phụ lục A.6. Số liệu model lấy từ <code>models/investor/manifest.json</code> và notebook <code>eda/Credit_Risk_Assessment.ipynb</code>.
+</footer>
+</main>
+</body>
+</html>
